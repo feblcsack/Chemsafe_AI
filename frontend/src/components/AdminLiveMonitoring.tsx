@@ -70,6 +70,7 @@ export default function AdminLiveMonitoring() {
   const [alertMessage, setAlertMessage] = useState("");
   const [alertType, setAlertType] = useState<"warning" | "danger" | "info">("warning");
   const [sendingAlert, setSendingAlert] = useState(false);
+  const [alertSent, setAlertSent] = useState(false);
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [startingMonitoring, setStartingMonitoring] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -230,11 +231,13 @@ export default function AdminLiveMonitoring() {
 
       setActiveWorkers(formattedWorkers);
 
-      // Load monitoring stations with all camera fields
+      // Load monitoring stations for ALL org zones (not just zones with active workers).
+      // Previously this filtered by formattedWorkers zone IDs which meant stations
+      // disappeared whenever no worker was checked in — now we load by org zone IDs.
       const { data: stations, error: stationsError } = await supabase
         .from("monitoring_stations")
         .select("id, zone_id, station_name, camera_url, camera_type, camera_device_id, camera_device_label, status")
-        .in("zone_id", formattedWorkers.map(w => w.zone_id));
+        .in("zone_id", zoneIds);
 
       console.log("Loaded monitoring stations:", stations);
 
@@ -336,42 +339,78 @@ export default function AdminLiveMonitoring() {
 
     setSendingAlert(true);
     try {
-      const supabase = createClient();
       const context = await resolveCurrentUserContext();
-
       const worker = activeWorkers.find(w => w.worker_id === selectedWorker);
 
-      console.log("Sending alert to worker:", {
-        worker_id: selectedWorker,
-        worker_name: worker?.worker_name,
-        zone_id: worker?.zone_id,
-        message: alertMessage,
+      const body = {
+        worker_id:  selectedWorker,
+        zone_id:    worker?.zone_id ?? null,
+        message:    alertMessage.trim(),
         alert_type: alertType,
-        sent_by: context.user?.id
-      });
+        sent_by:    context.user?.id ?? null,
+      };
 
-      const { data, error } = await supabase.from("worker_alerts").insert({
-        worker_id: selectedWorker,
-        zone_id: worker?.zone_id,
-        message: alertMessage,
-        alert_type: alertType,
-        sent_by: context.user?.id
-      }).select();
+      // Primary path: backend service-role insert (bypasses client RLS)
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      let succeeded = false;
+      let errorDetail = "";
 
-      if (error) {
-        console.error("Failed to insert alert:", error);
-        throw error;
+      if (apiUrl) {
+        try {
+          const res = await fetch(`${apiUrl}/alerts`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+
+          if (res.ok) {
+            succeeded = true;
+          } else {
+            const errJson = await res.json().catch(() => ({}));
+            errorDetail = errJson.detail ?? `HTTP ${res.status}`;
+            console.warn("Backend alert failed:", errorDetail, "— trying Supabase client fallback");
+          }
+        } catch (fetchErr) {
+          errorDetail = String(fetchErr);
+          console.warn("Backend alert fetch error:", fetchErr, "— trying Supabase client fallback");
+        }
       }
 
-      console.log("Alert sent successfully:", data);
-      console.log("Worker should receive real-time notification now!");
+      // Fallback: direct Supabase client insert (works when backend is unreachable)
+      if (!succeeded) {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from("worker_alerts")
+          .insert(body)
+          .select();
 
+        if (error) {
+          console.error("Supabase fallback also failed:", error);
+          throw new Error(
+            `Alert could not be delivered.\n\nBackend: ${errorDetail || "unavailable"}\nSupabase: ${error.message}\n\nCheck that SUPABASE_SERVICE_KEY is set on the backend and that the worker_alerts RLS policy allows admin inserts.`
+          );
+        }
+
+        if (!data || data.length === 0) {
+          throw new Error(
+            "Alert insert returned no rows — likely blocked by RLS.\n\nApply the RLS fix SQL from RLS_FIX.sql in your Supabase dashboard."
+          );
+        }
+
+        console.log("Alert sent via Supabase client fallback:", data);
+      }
+
+      // Success — clear message but KEEP worker selected so admin can send another
       setAlertMessage("");
-      setSelectedWorker(null);
-      alert(`Alert sent to ${worker?.worker_name}.\n\nThe worker should see the alert immediately on their dashboard.`);
-    } catch (error) {
+      setSendingAlert(false);
+      // Brief success feedback without blocking alert()
+      setAlertSent(true);
+      setTimeout(() => setAlertSent(false), 3000);
+      return;
+
+    } catch (error: any) {
       console.error("Failed to send alert:", error);
-      alert("Failed to send alert. Please try again.");
+      alert(error.message ?? "Failed to send alert. Check the console for details.");
     } finally {
       setSendingAlert(false);
     }
@@ -667,6 +706,13 @@ export default function AdminLiveMonitoring() {
                     Cancel
                   </Button>
                 </div>
+
+                {alertSent && (
+                  <div className="flex items-center gap-2 text-sm text-safe bg-safe/10 border border-safe/20 rounded-md px-3 py-2">
+                    <CheckCircle2 size={14} className="flex-shrink-0" />
+                    Alert delivered to {activeWorkers.find(w => w.worker_id === selectedWorker)?.worker_name}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-center py-8 text-steel">
@@ -713,24 +759,26 @@ export default function AdminLiveMonitoring() {
                     <div className="mb-2 flex items-center justify-between">
                       <h3 className="font-display font-semibold text-sm">{station.station_name}</h3>
                       <Badge
-                        variant={station.status === "active" && monitoringActive ? "safe" : "muted"}
+                        variant={
+                          station.status === "active" &&
+                          (station.camera_type === "device" ? true : monitoringActive)
+                            ? "safe"
+                            : "muted"
+                        }
                       >
-                        {station.status === "active" && monitoringActive ? "Monitoring" : station.status}
+                        {station.status === "active" &&
+                          (station.camera_type === "device" ? true : monitoringActive)
+                          ? "Active"
+                          : station.status}
                       </Badge>
                     </div>
 
-                    {station.status === "active" && monitoringActive ? (
-                      // Check camera type and render appropriate component
+                    {station.status === "active" ? (
+                      // Device cameras work entirely in-browser — no need for the backend
+                      // monitoringActive flag. IP cameras still need backend monitoring started.
                       (() => {
-                        console.log(`Rendering station ${station.station_name}:`, {
-                          camera_type: station.camera_type,
-                          camera_device_id: station.camera_device_id,
-                          camera_url: station.camera_url,
-                          status: station.status
-                        });
-
                         if (station.camera_type === "device" && station.camera_device_id) {
-                          console.log(`Rendering DeviceCameraStream for ${station.station_name}`);
+                          // Device camera: browser-side getUserMedia, always available
                           return (
                             <DeviceCameraStream
                               stationId={station.id}
@@ -741,7 +789,18 @@ export default function AdminLiveMonitoring() {
                             />
                           );
                         } else if (station.camera_url) {
-                          console.log(`Rendering CameraPPEOverlay for ${station.station_name}`);
+                          // IP/network camera: needs backend monitoring to be running
+                          if (!monitoringActive) {
+                            return (
+                              <div className="aspect-video bg-black rounded-lg flex items-center justify-center text-steel">
+                                <div className="text-center text-sm">
+                                  <Shield size={22} className="mx-auto mb-2 opacity-50" />
+                                  <p>Click "Start monitoring" to begin</p>
+                                  <p className="text-xs mt-1 text-hazard">IP cameras require backend monitoring</p>
+                                </div>
+                              </div>
+                            );
+                          }
                           return (
                             <CameraPPEOverlay
                               stationId={station.id}
@@ -751,7 +810,6 @@ export default function AdminLiveMonitoring() {
                             />
                           );
                         } else {
-                          console.warn(`No camera configured for ${station.station_name}`);
                           return (
                             <div className="aspect-video bg-black rounded-lg flex items-center justify-center text-steel">
                               <div className="text-center text-sm">
@@ -768,12 +826,6 @@ export default function AdminLiveMonitoring() {
                           <div className="text-center text-sm">
                             <Camera size={22} className="mx-auto mb-2 opacity-50" />
                             <p>No camera configured</p>
-                          </div>
-                        ) : !monitoringActive ? (
-                          <div className="text-center text-sm">
-                            <Shield size={22} className="mx-auto mb-2 opacity-50" />
-                            <p>Monitoring paused</p>
-                            <p className="text-xs mt-1">Click "Start monitoring" to begin</p>
                           </div>
                         ) : (
                           <div className="text-center text-sm">

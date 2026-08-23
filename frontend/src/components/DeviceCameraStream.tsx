@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, CheckCircle2, Shield, Camera, Users } from "lucide-react";
@@ -17,6 +17,11 @@ interface PPEDetection {
   inference_ms: number;
 }
 
+/**
+ * Per-detection smoothed position (lerped toward target each RAF tick).
+ * We key detections by class + coarse grid position so boxes track the same
+ * object across frames rather than jumping to new positions.
+ */
 interface SmoothedBox {
   current: number[];
   target: number[];
@@ -32,410 +37,330 @@ interface DeviceCameraStreamProps {
   requiredPPE?: string[];
 }
 
-// Linear interpolation helper
-function lerp(start: number, end: number, factor: number): number {
-  return start + (end - start) * factor;
+function lerp(a: number, b: number, t: number) {
+  return a + (b - a) * t;
 }
 
+// Separate canvas for overlay so we never resize the capture canvas in the
+// animation loop (resizing a canvas clears it AND flushes the 2D context —
+// doing it at 60 fps is the root cause of the jitter).
 export default function DeviceCameraStream({
   stationId,
   stationName,
   deviceId,
   deviceLabel,
-  requiredPPE = []
+  requiredPPE = [],
 }: DeviceCameraStreamProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // captureCanvas is hidden, sized once to video resolution, used only for toBlob()
+  const captureCanvasRef = useRef<HTMLCanvasElement>(null);
+  // overlayCanvas is the visible layer; resized via CSS, NOT via canvas.width/height in RAF
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+
   const [detection, setDetection] = useState<PPEDetection | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
-  const [debugMode, setDebugMode] = useState(true); // Show console logs
+
   const streamRef = useRef<MediaStream | null>(null);
   const frameIntervalRef = useRef<number | null>(null);
   const animationFrameRef = useRef<number | null>(null);
-
-  // Smoothed box positions untuk interpolasi
+  const inFlightRef = useRef(false); // skip frame if previous request still pending
+  const detectionRef = useRef<PPEDetection | null>(null); // stable ref for rAF closure
   const smoothedBoxesRef = useRef<Map<string, SmoothedBox>>(new Map());
 
-  console.log(`DeviceCameraStream mounted:`, {
-    stationId,
-    stationName,
-    deviceId,
-    deviceLabel,
-    requiredPPE
-  });
-
+  // Keep ref in sync with state so the animation loop always reads latest
   useEffect(() => {
-    console.log(`Starting camera stream for device: ${deviceId}`);
-    startCameraStream();
-    return () => {
-      console.log(`Stopping camera stream for device: ${deviceId}`);
-      stopCameraStream();
-      // Clean up animation frame
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-    };
-  }, [deviceId]);
+    detectionRef.current = detection;
+  }, [detection]);
 
-  async function startCameraStream() {
-    console.log(`Requesting camera access for device: ${deviceId || 'default'}`);
+  // ─── Camera start/stop ────────────────────────────────────────────────────
 
-    try {
-      // Request camera access with specific device
-      const constraints = {
-        video: deviceId ? {
-          deviceId: { exact: deviceId },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        } : {
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        }
-      };
-
-      console.log(`getUserMedia constraints:`, constraints);
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-
-      console.log(`Camera stream obtained:`, {
-        tracks: stream.getTracks().length,
-        videoTrack: stream.getVideoTracks()[0]?.label,
-        settings: stream.getVideoTracks()[0]?.getSettings()
-      });
-
-      streamRef.current = stream;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.onloadedmetadata = () => {
-          console.log(`Video metadata loaded, starting playback`);
-          videoRef.current?.play();
-          setStreaming(true);
-          setLoading(false);
-          setError(null);
-          console.log(`Starting frame capture for PPE detection`);
-          startFrameCapture();
-        };
-      } else {
-        console.error(`videoRef.current is null!`);
-        setError("Video element not ready");
-        setLoading(false);
-      }
-    } catch (err: any) {
-      console.error("Failed to access camera:", err);
-      console.error("   Error name:", err.name);
-      console.error("   Error message:", err.message);
-      setError(err.name === "NotAllowedError"
-        ? "Camera permission denied"
-        : `Failed to access camera: ${err.message}`);
-      setLoading(false);
-    }
-  }
-
-  function stopCameraStream() {
-    if (frameIntervalRef.current) {
+  const stopCameraStream = useCallback(() => {
+    if (frameIntervalRef.current !== null) {
       clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
     }
-
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
+    if (animationFrameRef.current !== null) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
     }
-
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
     setStreaming(false);
-  }
+  }, []);
 
-  function startFrameCapture() {
-    // Capture and send frames every 1 second for PPE detection
-    // Optimized from 2000ms untuk responsiveness lebih baik
-    // Masih aman untuk CPU shared Railway dengan JPEG quality 0.7
+  const startFrameCapture = useCallback(() => {
+    /**
+     * Send a frame every FRAME_INTERVAL_MS.
+     * Key perf improvements vs the old version:
+     *  1. in-flight guard — never queue a second upload while one is running
+     *  2. lower resolution (640×480 instead of 1280×720) → smaller JPEG, faster inference
+     *  3. capture canvas is sized once on first frame, not every tick
+     *  4. JPEG quality 0.6 (was 0.7) — unnoticeable for PPE detection, meaningful bandwidth drop
+     */
+    const FRAME_INTERVAL_MS = 2000; // 0.5 fps — matches backend MIN_FRAME_INTERVAL_S=0.5
+                                    // but gives the Railway CPU breathing room between uploads
+
     frameIntervalRef.current = window.setInterval(async () => {
-      if (!videoRef.current || !canvasRef.current || !streaming) return;
-
       const video = videoRef.current;
-      const canvas = canvasRef.current;
+      const canvas = captureCanvasRef.current;
+      if (!video || !canvas || !streaming) return;
+      if (inFlightRef.current) return; // previous request still in flight — skip
+
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      // Set canvas size to match video dimensions
-      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        console.log(`Canvas sized to ${canvas.width}x${canvas.height}`);
+      // Size capture canvas once to capped resolution (640×360 keeps aspect ratio)
+      const targetW = Math.min(video.videoWidth, 640);
+      const targetH = Math.round((targetW / video.videoWidth) * video.videoHeight);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
 
-      // Draw current video frame to canvas
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, 0, 0, targetW, targetH);
 
-      // Convert canvas to blob with optimized quality
-      // Quality 0.7 = good balance antara file size dan detection accuracy
-      canvas.toBlob(async (blob) => {
-        if (!blob) {
-          console.warn("Failed to create blob from canvas");
-          return;
-        }
+      canvas.toBlob(
+        async (blob) => {
+          if (!blob) return;
+          inFlightRef.current = true;
+          try {
+            const formData = new FormData();
+            formData.append("image", blob, "frame.jpg");
+            formData.append("station_id", stationId);
+            formData.append("required_ppe", JSON.stringify(requiredPPE));
 
-        console.log(`Sending frame to backend (${Math.round(blob.size / 1024)}KB)`);
+            const res = await fetch(
+              `${process.env.NEXT_PUBLIC_API_URL}/camera/detect-frame`,
+              { method: "POST", body: formData }
+            );
 
-        try {
-          // Send frame to backend for PPE detection
-          const formData = new FormData();
-          formData.append("image", blob, "frame.jpg");
-          formData.append("station_id", stationId);
-          formData.append("required_ppe", JSON.stringify(requiredPPE));
-
-          const response = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/camera/detect-frame`,
-            {
-              method: "POST",
-              body: formData
+            if (res.ok) {
+              const data: PPEDetection = await res.json();
+              setDetection(data);
+              setError(null);
+              updateSmoothedBoxTargets(data);
+            } else {
+              setError(`Detection error ${res.status}`);
             }
-          );
-
-          console.log(`Backend response status: ${response.status}`);
-
-          if (response.ok) {
-            const data = await response.json();
-            console.log(`Detection result:`, data);
-            console.log(`   - Compliant: ${data.compliant ? 'YES' : 'NO'}`);
-            console.log(`   - Detections: ${data.detections.length} objects`);
-            console.log(`   - Violations: ${data.violations.length > 0 ? data.violations.join(', ') : 'None'}`);
-            console.log(`   - Inference: ${data.inference_ms}ms`);
-
-            setDetection(data);
-            setError(null);
-
-            // Update target positions untuk smoothing
-            updateSmoothedBoxTargets(data);
-
-            // Animation loop akan handle drawing secara continuous
-          } else {
-            const errorText = await response.text();
-            console.error(`Backend error ${response.status}:`, errorText);
-            setError(`Detection failed: ${response.status}`);
+          } catch (e: any) {
+            setError(`Network error: ${e.message}`);
+          } finally {
+            inFlightRef.current = false;
           }
-        } catch (error: any) {
-          console.error("Failed to process frame:", error);
-          setError(`Network error: ${error.message}`);
-        }
-      }, "image/jpeg", 0.7); // Optimized quality: 0.7 = smaller size, faster upload, still accurate
-    }, 1000); // Send frame every 1 second (optimized from 2000ms)
+        },
+        "image/jpeg",
+        0.6 // lower quality = faster upload + inference, still accurate for PPE
+      );
+    }, FRAME_INTERVAL_MS);
+  }, [stationId, requiredPPE, streaming]);
 
-    // Start continuous animation loop untuk smooth box movement
-    startSmoothAnimation();
-  }
+  // ─── Smoothed bounding boxes ──────────────────────────────────────────────
 
-  function updateSmoothedBoxTargets(detectionData: PPEDetection) {
-    const newBoxes = new Map<string, SmoothedBox>();
-
-    detectionData.detections.forEach((det, idx) => {
-      // Create unique key based on class and approximate position
+  function updateSmoothedBoxTargets(data: PPEDetection) {
+    const next = new Map<string, SmoothedBox>();
+    data.detections.forEach((det) => {
+      // Coarse grid key so the same object gets the same key across frames
       const key = `${det.class}-${Math.round(det.box[0] / 50)}-${Math.round(det.box[1] / 50)}`;
-
       const existing = smoothedBoxesRef.current.get(key);
-
-      if (existing) {
-        // Update target, keep current for interpolation
-        newBoxes.set(key, {
-          current: existing.current,
-          target: det.box,
-          class: det.class,
-          confidence: det.confidence
-        });
-      } else {
-        // New detection, start at target (no smoothing on first appearance)
-        newBoxes.set(key, {
-          current: det.box,
-          target: det.box,
-          class: det.class,
-          confidence: det.confidence
-        });
-      }
+      next.set(key, {
+        current: existing ? existing.current : det.box,
+        target: det.box,
+        class: det.class,
+        confidence: det.confidence,
+      });
     });
-
-    smoothedBoxesRef.current = newBoxes;
+    smoothedBoxesRef.current = next;
   }
 
-  function startSmoothAnimation() {
-    if (animationFrameRef.current) return; // Already running
+  // ─── Animation loop ───────────────────────────────────────────────────────
 
-    const animate = () => {
-      if (!detection || !videoRef.current || !canvasRef.current) {
-        animationFrameRef.current = requestAnimationFrame(animate);
-        return;
+  const startAnimation = useCallback(() => {
+    if (animationFrameRef.current !== null) return;
+
+    // Pre-compute DPR once — never changes during a session
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let lastOverlayW = 0;
+    let lastOverlayH = 0;
+
+    const tick = () => {
+      animationFrameRef.current = requestAnimationFrame(tick);
+
+      const canvas = overlayCanvasRef.current;
+      const video = videoRef.current;
+      if (!canvas || !video) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (w === 0 || h === 0) return;
+
+      // Only resize the canvas backing store when the CSS size actually changes.
+      // This is the core fix: previously canvas.width/height were set every frame,
+      // clearing the context and causing the visible flash / jitter.
+      if (w !== lastOverlayW || h !== lastOverlayH) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        lastOverlayW = w;
+        lastOverlayH = h;
       }
 
-      // Interpolate all boxes towards their targets
-      const smoothingFactor = 0.2; // 0.2 = smooth but not too laggy
-      let needsUpdate = false;
+      const ctx = canvas.getContext("2d", { alpha: true });
+      if (!ctx) return;
 
-      smoothedBoxesRef.current.forEach((box, key) => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      if (!detectionRef.current || smoothedBoxesRef.current.size === 0) return;
+
+      // Interpolate each box 25% toward target per frame (~60fps → reaches within 2px in ~12 frames)
+      const LERP = 0.25;
+      smoothedBoxesRef.current.forEach((box) => {
         const [cx1, cy1, cx2, cy2] = box.current;
         const [tx1, ty1, tx2, ty2] = box.target;
-
-        // Check if close enough to target (threshold: 2 pixels)
-        const dist = Math.max(
-          Math.abs(cx1 - tx1),
-          Math.abs(cy1 - ty1),
-          Math.abs(cx2 - tx2),
-          Math.abs(cy2 - ty2)
-        );
-
-        if (dist > 2) {
-          needsUpdate = true;
-          box.current = [
-            lerp(cx1, tx1, smoothingFactor),
-            lerp(cy1, ty1, smoothingFactor),
-            lerp(cx2, tx2, smoothingFactor),
-            lerp(cy2, ty2, smoothingFactor)
-          ];
-        } else {
-          // Snap to target when close enough
-          box.current = box.target;
-        }
+        const dx = Math.max(Math.abs(cx1 - tx1), Math.abs(cy1 - ty1), Math.abs(cx2 - tx2), Math.abs(cy2 - ty2));
+        box.current = dx > 1
+          ? [lerp(cx1, tx1, LERP), lerp(cy1, ty1, LERP), lerp(cx2, tx2, LERP), lerp(cy2, ty2, LERP)]
+          : box.target;
       });
 
-      // Draw with smoothed positions
-      drawSmoothedOverlay();
+      // Map native video coords → displayed canvas coords (object-cover geometry)
+      const vw = video.videoWidth || 1;
+      const vh = video.videoHeight || 1;
+      const scale = Math.max(w / vw, h / vh);
+      const offsetX = (w - vw * scale) / 2;
+      const offsetY = (h - vh * scale) / 2;
 
-      animationFrameRef.current = requestAnimationFrame(animate);
+      smoothedBoxesRef.current.forEach((box) => {
+        const [x1, y1, x2, y2] = box.current;
+        const left   = offsetX + x1 * scale;
+        const top    = offsetY + y1 * scale;
+        const bw     = (x2 - x1) * scale;
+        const bh     = (y2 - y1) * scale;
+
+        const isMissing = box.class.startsWith("no_");
+        const isPPE     = ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"].includes(box.class);
+        const isPerson  = box.class === "Person";
+        const color = isMissing ? "#ef4444" : isPPE ? "#22c55e" : isPerson ? "#3b82f6" : "#f59e0b";
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+
+        // Corner-accent style bounding box
+        const cLen = Math.min(18, bw * 0.15, bh * 0.15);
+        const corners: [number, number, number, number, number, number][] = [
+          [left,        top + cLen, left,       top,      left + cLen, top     ],
+          [left+bw-cLen, top,       left + bw,  top,      left+bw,     top+cLen],
+          [left+bw,     top+bh-cLen,left+bw,    top+bh,  left+bw-cLen,top+bh  ],
+          [left+cLen,   top+bh,     left,       top+bh,  left,        top+bh-cLen],
+        ];
+        corners.forEach(([ax, ay, mx, my, bx, by]) => {
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(mx, my);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+        });
+
+        // Label
+        const label = `${box.class} ${Math.round(box.confidence * 100)}%`;
+        ctx.font = "bold 11px system-ui, sans-serif";
+        const tw = ctx.measureText(label).width;
+        const pad = 5;
+        const lh = 18;
+        const lx = left;
+        const ly = top - lh - 3 > 0 ? top - lh - 3 : top + 3;
+
+        ctx.shadowColor = "rgba(0,0,0,0.6)";
+        ctx.shadowBlur = 3;
+        ctx.fillStyle = color;
+        ctx.fillRect(lx, ly, tw + pad * 2, lh);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#fff";
+        ctx.fillText(label, lx + pad, ly + 13);
+      });
     };
 
-    animationFrameRef.current = requestAnimationFrame(animate);
-  }
+    animationFrameRef.current = requestAnimationFrame(tick);
+  }, []);
 
-  function drawSmoothedOverlay() {
-    if (!canvasRef.current || !videoRef.current || !detection) return;
+  // ─── Lifecycle ────────────────────────────────────────────────────────────
 
-    const canvas = canvasRef.current;
-    const video = videoRef.current;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  useEffect(() => {
+    let cancelled = false;
 
-    // Get container dimensions (displayed size, not native video resolution)
-    const container = canvas.getBoundingClientRect();
-    if (container.width === 0 || container.height === 0) return;
+    async function init() {
+      try {
+        const constraints: MediaStreamConstraints = {
+          video: deviceId
+            ? { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
+            : { width: { ideal: 640 }, height: { ideal: 480 } },
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
 
-    // Use lower DPR on slower devices for performance
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(container.width * dpr);
-    canvas.height = Math.round(container.height * dpr);
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.onloadedmetadata = () => {
+            if (cancelled) return;
+            videoRef.current?.play();
+            setStreaming(true);
+            setLoading(false);
+            setError(null);
+          };
+        }
+      } catch (err: any) {
+        if (cancelled) return;
+        setError(
+          err.name === "NotAllowedError"
+            ? "Camera permission denied"
+            : `Cannot access camera: ${err.message}`
+        );
+        setLoading(false);
+      }
+    }
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, container.width, container.height);
+    init();
+    startAnimation();
 
-    // Calculate object-cover transformation (same logic as CameraPPEOverlay.tsx)
-    const scale = Math.max(
-      container.width / video.videoWidth,
-      container.height / video.videoHeight
-    );
-    const drawnWidth = video.videoWidth * scale;
-    const drawnHeight = video.videoHeight * scale;
-    const offsetX = (container.width - drawnWidth) / 2;
-    const offsetY = (container.height - drawnHeight) / 2;
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [deviceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Draw bounding boxes with smoothed positions
-    smoothedBoxesRef.current.forEach((smoothedBox) => {
-      const [x1, y1, x2, y2] = smoothedBox.current;
+  // Start frame capture once streaming is true
+  useEffect(() => {
+    if (streaming) startFrameCapture();
+  }, [streaming, startFrameCapture]);
 
-      // Transform coordinates from native video space to displayed canvas space
-      const left = offsetX + x1 * scale;
-      const top = offsetY + y1 * scale;
-      const width = (x2 - x1) * scale;
-      const height = (y2 - y1) * scale;
-
-      // Color based on detection type
-      const isPPE = ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"].includes(smoothedBox.class);
-      const isMissing = smoothedBox.class.startsWith("no_");
-      const isPerson = smoothedBox.class === "Person";
-
-      const color = isMissing ? "#ef4444" : // Red for violations
-                    isPPE ? "#22c55e" :      // Green for PPE
-                    isPerson ? "#3b82f6" :   // Blue for Person
-                    "#f59e0b";               // Amber for other
-
-      // Draw corner accents (modern style)
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      const cornerLen = Math.min(20, width * 0.15, height * 0.15);
-
-      // Top-left corner
-      ctx.beginPath();
-      ctx.moveTo(left, top + cornerLen);
-      ctx.lineTo(left, top);
-      ctx.lineTo(left + cornerLen, top);
-      ctx.stroke();
-
-      // Top-right corner
-      ctx.beginPath();
-      ctx.moveTo(left + width - cornerLen, top);
-      ctx.lineTo(left + width, top);
-      ctx.lineTo(left + width, top + cornerLen);
-      ctx.stroke();
-
-      // Bottom-right corner
-      ctx.beginPath();
-      ctx.moveTo(left + width, top + height - cornerLen);
-      ctx.lineTo(left + width, top + height);
-      ctx.lineTo(left + width - cornerLen, top + height);
-      ctx.stroke();
-
-      // Bottom-left corner
-      ctx.beginPath();
-      ctx.moveTo(left + cornerLen, top + height);
-      ctx.lineTo(left, top + height);
-      ctx.lineTo(left, top + height - cornerLen);
-      ctx.stroke();
-
-      // Draw label background with shadow
-      ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-      ctx.shadowBlur = 4;
-      ctx.fillStyle = color;
-      const label = `${smoothedBox.class} ${Math.round(smoothedBox.confidence * 100)}%`;
-      ctx.font = "bold 12px system-ui, -apple-system, sans-serif";
-      const textMetrics = ctx.measureText(label);
-      const padding = 6;
-      const labelWidth = textMetrics.width + padding * 2;
-      const labelHeight = 20;
-
-      // Position label above box, or inside if no room
-      const labelY = top - labelHeight - 4 > 0 ? top - labelHeight - 4 : top + 4;
-
-      ctx.fillRect(left, labelY, labelWidth, labelHeight);
-
-      // Draw label text
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(label, left + padding, labelY + 14);
-    });
-  }
+  // ─── Helpers ──────────────────────────────────────────────────────────────
 
   function getDetectedPPE() {
     if (!detection) return [];
-    const ppeClasses = ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"];
     return detection.detections
-      .filter(d => ppeClasses.includes(d.class))
-      .map(d => d.class);
+      .filter((d) => ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"].includes(d.class))
+      .map((d) => d.class);
   }
 
   function getViolationDetails() {
     if (!detection || detection.violations.length === 0) return null;
-    return detection.violations.map(v => {
-      const ppe = v.replace("missing_", "").replace("_", " ");
-      return `Missing: ${ppe}`;
+    return detection.violations.map((v) => {
+      const name = v.replace(/^no_/, "").replace(/_/g, " ");
+      return `Missing: ${name}`;
     });
   }
 
-  const personCount = detection?.detections.filter(d => d.class === 'Person').length ?? 0;
+  const personCount = detection?.detections.filter((d) => d.class === "Person").length ?? 0;
+
+  // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
     <div className="space-y-3">
-      {/* Camera Feed with Live Detection Overlay */}
       <div className="relative aspect-video bg-black rounded-lg overflow-hidden">
-        {/* Video Stream */}
+        {/* Live video */}
         <video
           ref={videoRef}
           className="w-full h-full object-cover"
@@ -443,13 +368,17 @@ export default function DeviceCameraStream({
           muted
         />
 
-        {/* Detection Overlay Canvas */}
+        {/* Overlay canvas — sized via CSS, backing store only resized when CSS size changes */}
         <canvas
-          ref={canvasRef}
-          className="absolute inset-0 pointer-events-none"
+          ref={overlayCanvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+          style={{ width: "100%", height: "100%" }}
         />
 
-        {/* LIVE Badge */}
+        {/* Hidden capture canvas — sized once to video resolution */}
+        <canvas ref={captureCanvasRef} className="hidden" />
+
+        {/* LIVE badge */}
         {streaming && (
           <div className="absolute top-2 left-2 bg-corrosive text-white text-xs font-bold px-2 py-1 rounded flex items-center gap-1.5">
             <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
@@ -457,48 +386,44 @@ export default function DeviceCameraStream({
           </div>
         )}
 
-        {/* Camera Info */}
+        {/* Camera info chip */}
         <div className="absolute top-2 right-2 bg-black/70 text-white text-xs px-2 py-1 rounded backdrop-blur-sm font-mono">
-          <span className="inline-flex items-center gap-1"><Camera size={11} />{deviceLabel || "Device Camera"}</span>
+          <span className="inline-flex items-center gap-1">
+            <Camera size={11} />
+            {deviceLabel || "Device Camera"}
+          </span>
           {detection && (
             <div className="text-[10px] opacity-75 mt-0.5">
-              {detection.inference_ms}ms • {detection.detections.length} obj
+              {detection.inference_ms}ms · {detection.detections.length} obj
             </div>
           )}
         </div>
 
-        {/* PPE Detection Status Overlay */}
+        {/* PPE status chip */}
         {detection && (
           <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1.5">
-            <div className={`px-2.5 py-1.5 rounded-md backdrop-blur-sm text-xs font-medium flex items-center gap-1.5 ${
-              detection.compliant
-                ? 'bg-safe/90 text-black'
-                : 'bg-corrosive/90 text-white'
-            }`}>
+            <div
+              className={`px-2.5 py-1.5 rounded-md backdrop-blur-sm text-xs font-medium flex items-center gap-1.5 ${
+                detection.compliant ? "bg-safe/90 text-black" : "bg-corrosive/90 text-white"
+              }`}
+            >
               {detection.compliant ? (
-                <>
-                  <CheckCircle2 size={14} />
-                  PPE compliant
-                </>
+                <><CheckCircle2 size={14} /> PPE compliant</>
               ) : (
-                <>
-                  <AlertTriangle size={14} />
-                  PPE violation
-                </>
+                <><AlertTriangle size={14} /> PPE violation</>
               )}
             </div>
-
             {personCount > 0 && (
               <div className="bg-black/70 text-white text-[10px] px-2 py-1 rounded backdrop-blur-sm flex items-center gap-1">
-                <Users size={11} /> {personCount} person{personCount > 1 ? 's' : ''}
+                <Users size={11} /> {personCount} person{personCount > 1 ? "s" : ""}
               </div>
             )}
           </div>
         )}
 
-        {/* Loading Overlay */}
+        {/* Loading overlay */}
         {loading && (
-          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
             <div className="text-white text-sm text-center">
               <div className="animate-spin w-6 h-6 border-2 border-white border-t-transparent rounded-full mx-auto mb-2" />
               Starting camera…
@@ -506,7 +431,7 @@ export default function DeviceCameraStream({
           </div>
         )}
 
-        {/* Error Overlay */}
+        {/* Error overlay — stream running but detection failing */}
         {error && streaming && (
           <div className="absolute bottom-2 left-2 bg-corrosive/90 text-white text-xs px-3 py-2 rounded backdrop-blur-sm max-w-xs flex items-start gap-1.5">
             <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
@@ -514,9 +439,9 @@ export default function DeviceCameraStream({
           </div>
         )}
 
-        {/* Error Overlay (no stream) */}
+        {/* Error overlay — stream failed entirely */}
         {error && !streaming && (
-          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
             <div className="text-white text-sm text-center px-4">
               <Shield size={22} className="mx-auto mb-2 opacity-50" />
               {error}
@@ -525,11 +450,10 @@ export default function DeviceCameraStream({
         )}
       </div>
 
-      {/* Detection Details Panel */}
+      {/* Detection details panel */}
       {detection && (
         <Card>
           <CardContent className="pt-4">
-            {/* Detected Objects */}
             <div className="mb-3">
               <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">Detected objects</h4>
               <div className="flex flex-wrap gap-2">
@@ -540,9 +464,13 @@ export default function DeviceCameraStream({
                     <Badge
                       key={idx}
                       variant={
-                        det.class === 'Person' ? 'default' :
-                        ['Helmet', 'Gloves', 'Vest', 'Boots', 'Goggles', 'Mask'].includes(det.class) ? 'safe' :
-                        det.class.startsWith('no_') ? 'danger' : 'muted'
+                        det.class === "Person"
+                          ? "default"
+                          : ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"].includes(det.class)
+                          ? "safe"
+                          : det.class.startsWith("no_")
+                          ? "danger"
+                          : "muted"
                       }
                       className="text-xs"
                     >
@@ -553,7 +481,6 @@ export default function DeviceCameraStream({
               </div>
             </div>
 
-            {/* PPE Status */}
             <div className="mb-3">
               <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">PPE equipped</h4>
               <div className="flex flex-wrap gap-2">
@@ -569,44 +496,37 @@ export default function DeviceCameraStream({
               </div>
             </div>
 
-            {/* Violations */}
             {detection.violations.length > 0 && (
               <div className="mb-3">
                 <h4 className="text-xs font-semibold text-corrosive uppercase tracking-wide mb-2 flex items-center gap-1">
                   <AlertTriangle size={12} /> Violations
                 </h4>
                 <div className="space-y-1">
-                  {getViolationDetails()?.map((violation, idx) => (
+                  {getViolationDetails()?.map((v, idx) => (
                     <div key={idx} className="text-xs bg-corrosive/15 text-corrosive px-2 py-1 rounded">
-                      {violation}
+                      {v}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* Required PPE */}
             {requiredPPE.length > 0 && (
               <div className="mb-3">
                 <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">Required PPE</h4>
                 <div className="flex flex-wrap gap-2">
                   {requiredPPE.map((ppe, idx) => (
                     <span key={idx} className="text-xs bg-white/5 px-2 py-1 rounded capitalize">
-                      {ppe.replace(/_/g, ' ')}
+                      {ppe.replace(/_/g, " ")}
                     </span>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* Metadata */}
             <div className="flex items-center justify-between text-xs text-steel pt-2 border-t border-white/10">
-              <span>
-                Last updated: {new Date(detection.timestamp).toLocaleTimeString()}
-              </span>
-              <span>
-                Inference: {detection.inference_ms}ms
-              </span>
+              <span>Updated: {new Date(detection.timestamp).toLocaleTimeString()}</span>
+              <span>Inference: {detection.inference_ms}ms</span>
             </div>
           </CardContent>
         </Card>

@@ -29,6 +29,32 @@ interface MonitoringStation {
   zone_name?: string;
 }
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+
+/**
+ * Tells the backend to (re)start its monitor loop for a single station,
+ * re-reading camera_url fresh from Supabase. Must be called after every
+ * create/update/status-toggle — the backend caches camera_url in memory
+ * per station_id and will NOT pick up DB changes on its own (see
+ * /camera/restart-station/{id} on the backend for why).
+ */
+async function restartStationMonitor(stationId: string) {
+  if (!API_BASE) {
+    console.warn("NEXT_PUBLIC_API_URL not set — skipping backend monitor restart");
+    return;
+  }
+  try {
+    const res = await fetch(`${API_BASE}/camera/restart-station/${stationId}`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      console.error("Failed to restart station monitor:", await res.text());
+    }
+  } catch (error) {
+    console.error("Failed to reach backend to restart station monitor:", error);
+  }
+}
+
 export default function MonitoringStationSetup() {
   const [zones, setZones] = useState<Zone[]>([]);
   const [stations, setStations] = useState<MonitoringStation[]>([]);
@@ -112,13 +138,24 @@ export default function MonitoringStationSetup() {
           .eq("id", editingStation);
 
         if (error) throw error;
+
+        // Critical: the backend keeps a running monitor task per station
+        // that caches camera_url at start time. Without this call, a
+        // camera_url change (e.g. new ngrok URL) silently never takes
+        // effect until the whole backend process restarts.
+        await restartStationMonitor(editingStation);
       } else {
         // Create new station
-        const { error } = await supabase
+        const { data: inserted, error } = await supabase
           .from("monitoring_stations")
-          .insert(stationData);
+          .insert(stationData)
+          .select("id")
+          .single();
 
         if (error) throw error;
+        if (inserted?.id && stationData.status === "active") {
+          await restartStationMonitor(inserted.id);
+        }
       }
 
       // Reset form
@@ -170,6 +207,11 @@ export default function MonitoringStationSetup() {
         .eq("id", stationId);
 
       if (error) throw error;
+
+      // Deactivating must actually stop the backend's monitor loop (it
+      // won't stop on its own), and re-activating must (re)start it fresh.
+      await restartStationMonitor(stationId);
+
       await loadData();
     } catch (error) {
       console.error("Failed to update station status:", error);
@@ -432,7 +474,16 @@ export default function MonitoringStationSetup() {
                       {station.status === "active" ? (
                         <>
                           <img
-                            src={station.camera_url}
+                            // Never point this at station.camera_url directly. That
+                            // can be a plain http:// local/ngrok address, and Vercel
+                            // serves this page over https:// — the browser silently
+                            // blocks it as mixed content (that's the "Cannot load /
+                            // insecure content" console errors). The backend proxies
+                            // the stream instead: it pulls the frames server-side via
+                            // cv2.VideoCapture and re-serves them over its own https
+                            // Railway domain, so the browser never touches the camera
+                            // URL's scheme at all.
+                            src={`${API_BASE}/camera/station/${station.id}/mjpeg`}
                             alt={`${station.station_name} preview`}
                             className="w-full h-full object-cover"
                             onError={(e) => {

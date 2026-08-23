@@ -56,7 +56,7 @@ def _restore_proxy_env(saved: dict[str, str]) -> None:
 
 _proxy_env = _suspend_proxy_env()
 
-from routers import pubchem, zones, scans, analytics, openvino_infer, ppe_stream, camera_monitor
+from routers import pubchem, zones, scans, analytics, openvino_infer, ppe_stream, camera_monitor, alerts
 
 _restore_proxy_env(_proxy_env)
 
@@ -94,6 +94,7 @@ app.include_router(analytics.router, prefix="/admin/analytics", tags=["analytics
 app.include_router(openvino_infer.router, prefix="/inference/openvino", tags=["openvino (optional)"])
 app.include_router(ppe_stream.router, prefix="/ppe", tags=["ppe-stream"])
 app.include_router(camera_monitor.router, prefix="/camera", tags=["camera-monitor"])
+app.include_router(alerts.router, prefix="/alerts", tags=["alerts"])
 
 
 @app.get("/")

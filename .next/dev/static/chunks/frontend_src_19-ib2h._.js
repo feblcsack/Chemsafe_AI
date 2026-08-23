@@ -1696,6 +1696,7 @@ function AdminLiveMonitoring() {
     const [alertMessage, setAlertMessage] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])("");
     const [alertType, setAlertType] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])("warning");
     const [sendingAlert, setSendingAlert] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
+    const [alertSent, setAlertSent] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
     const [monitoringActive, setMonitoringActive] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
     const [startingMonitoring, setStartingMonitoring] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
     const [isLoading, setIsLoading] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(true);
@@ -1835,8 +1836,10 @@ function AdminLiveMonitoring() {
             console.log("Formatted workers for display:", formattedWorkers);
             console.log("Total active workers found:", formattedWorkers.length);
             setActiveWorkers(formattedWorkers);
-            // Load monitoring stations with all camera fields
-            const { data: stations, error: stationsError } = await supabase.from("monitoring_stations").select("id, zone_id, station_name, camera_url, camera_type, camera_device_id, camera_device_label, status").in("zone_id", formattedWorkers.map((w)=>w.zone_id));
+            // Load monitoring stations for ALL org zones (not just zones with active workers).
+            // Previously this filtered by formattedWorkers zone IDs which meant stations
+            // disappeared whenever no worker was checked in — now we load by org zone IDs.
+            const { data: stations, error: stationsError } = await supabase.from("monitoring_stations").select("id, zone_id, station_name, camera_url, camera_type, camera_device_id, camera_device_label, status").in("zone_id", zoneIds);
             console.log("Loaded monitoring stations:", stations);
             if (!stationsError) {
                 setMonitoringStations(stations || []);
@@ -1924,36 +1927,63 @@ function AdminLiveMonitoring() {
         }
         setSendingAlert(true);
         try {
-            const supabase = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$lib$2f$supabase$2f$client$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__["createClient"])();
             const context = await (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$lib$2f$supabase$2f$userContext$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__["resolveCurrentUserContext"])();
             const worker = activeWorkers.find((w)=>w.worker_id === selectedWorker);
-            console.log("Sending alert to worker:", {
+            const body = {
                 worker_id: selectedWorker,
-                worker_name: worker?.worker_name,
-                zone_id: worker?.zone_id,
-                message: alertMessage,
+                zone_id: worker?.zone_id ?? null,
+                message: alertMessage.trim(),
                 alert_type: alertType,
-                sent_by: context.user?.id
-            });
-            const { data, error } = await supabase.from("worker_alerts").insert({
-                worker_id: selectedWorker,
-                zone_id: worker?.zone_id,
-                message: alertMessage,
-                alert_type: alertType,
-                sent_by: context.user?.id
-            }).select();
-            if (error) {
-                console.error("Failed to insert alert:", error);
-                throw error;
+                sent_by: context.user?.id ?? null
+            };
+            // Primary path: backend service-role insert (bypasses client RLS)
+            const apiUrl = ("TURBOPACK compile-time value", "http://localhost:8000");
+            let succeeded = false;
+            let errorDetail = "";
+            if ("TURBOPACK compile-time truthy", 1) {
+                try {
+                    const res = await fetch(`${apiUrl}/alerts`, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify(body)
+                    });
+                    if (res.ok) {
+                        succeeded = true;
+                    } else {
+                        const errJson = await res.json().catch(()=>({}));
+                        errorDetail = errJson.detail ?? `HTTP ${res.status}`;
+                        console.warn("Backend alert failed:", errorDetail, "— trying Supabase client fallback");
+                    }
+                } catch (fetchErr) {
+                    errorDetail = String(fetchErr);
+                    console.warn("Backend alert fetch error:", fetchErr, "— trying Supabase client fallback");
+                }
             }
-            console.log("Alert sent successfully:", data);
-            console.log("Worker should receive real-time notification now!");
+            // Fallback: direct Supabase client insert (works when backend is unreachable)
+            if (!succeeded) {
+                const supabase = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$lib$2f$supabase$2f$client$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__["createClient"])();
+                const { data, error } = await supabase.from("worker_alerts").insert(body).select();
+                if (error) {
+                    console.error("Supabase fallback also failed:", error);
+                    throw new Error(`Alert could not be delivered.\n\nBackend: ${errorDetail || "unavailable"}\nSupabase: ${error.message}\n\nCheck that SUPABASE_SERVICE_KEY is set on the backend and that the worker_alerts RLS policy allows admin inserts.`);
+                }
+                if (!data || data.length === 0) {
+                    throw new Error("Alert insert returned no rows — likely blocked by RLS.\n\nApply the RLS fix SQL from RLS_FIX.sql in your Supabase dashboard.");
+                }
+                console.log("Alert sent via Supabase client fallback:", data);
+            }
+            // Success — clear message but KEEP worker selected so admin can send another
             setAlertMessage("");
-            setSelectedWorker(null);
-            alert(`Alert sent to ${worker?.worker_name}.\n\nThe worker should see the alert immediately on their dashboard.`);
+            setSendingAlert(false);
+            // Brief success feedback without blocking alert()
+            setAlertSent(true);
+            setTimeout(()=>setAlertSent(false), 3000);
+            return;
         } catch (error) {
             console.error("Failed to send alert:", error);
-            alert("Failed to send alert. Please try again.");
+            alert(error.message ?? "Failed to send alert. Check the console for details.");
         } finally{
             setSendingAlert(false);
         }
@@ -1993,7 +2023,7 @@ function AdminLiveMonitoring() {
         className: "space-y-6",
         children: isLoading ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(LoadingSkeleton, {}, void 0, false, {
             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-            lineNumber: 401,
+            lineNumber: 440,
             columnNumber: 9
         }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
             children: [
@@ -2013,12 +2043,12 @@ function AdminLiveMonitoring() {
                                                     size: 18
                                                 }, void 0, false, {
                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                    lineNumber: 410,
+                                                    lineNumber: 449,
                                                     columnNumber: 17
                                                 }, this)
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 409,
+                                                lineNumber: 448,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2028,7 +2058,7 @@ function AdminLiveMonitoring() {
                                                         children: "PPE detection status"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 413,
+                                                        lineNumber: 452,
                                                         columnNumber: 17
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2036,7 +2066,7 @@ function AdminLiveMonitoring() {
                                                         children: monitoringActive ? 'Cameras actively monitoring for PPE compliance' : 'Monitoring paused — use a device camera for secure monitoring'
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 416,
+                                                        lineNumber: 455,
                                                         columnNumber: 17
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2044,19 +2074,19 @@ function AdminLiveMonitoring() {
                                                         children: "IP cameras must use HTTPS URLs for Vercel deployment"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 421,
+                                                        lineNumber: 460,
                                                         columnNumber: 17
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 412,
+                                                lineNumber: 451,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 408,
+                                        lineNumber: 447,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2070,14 +2100,14 @@ function AdminLiveMonitoring() {
                                                         size: 14
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 432,
+                                                        lineNumber: 471,
                                                         columnNumber: 19
                                                     }, this),
                                                     startingMonitoring ? 'Starting…' : 'Start monitoring'
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 428,
+                                                lineNumber: 467,
                                                 columnNumber: 17
                                             }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
                                                 onClick: stopCameraMonitoring,
@@ -2088,14 +2118,14 @@ function AdminLiveMonitoring() {
                                                         size: 14
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 441,
+                                                        lineNumber: 480,
                                                         columnNumber: 19
                                                     }, this),
                                                     "Stop monitoring"
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 436,
+                                                lineNumber: 475,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -2110,26 +2140,26 @@ function AdminLiveMonitoring() {
                                                         size: 14
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 450,
+                                                        lineNumber: 489,
                                                         columnNumber: 17
                                                     }, this),
                                                     "Refresh"
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 445,
+                                                lineNumber: 484,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 426,
+                                        lineNumber: 465,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 407,
+                                lineNumber: 446,
                                 columnNumber: 11
                             }, this),
                             monitoringStations.length === 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2140,25 +2170,25 @@ function AdminLiveMonitoring() {
                                         className: "text-hazard flex-shrink-0 mt-0.5"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 457,
+                                        lineNumber: 496,
                                         columnNumber: 15
                                     }, this),
                                     'No camera stations configured. Add cameras in the "Camera Setup" tab first.'
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 456,
+                                lineNumber: 495,
                                 columnNumber: 13
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                        lineNumber: 406,
+                        lineNumber: 445,
                         columnNumber: 9
                     }, this)
                 }, void 0, false, {
                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                    lineNumber: 405,
+                    lineNumber: 444,
                     columnNumber: 7
                 }, this),
                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2173,7 +2203,7 @@ function AdminLiveMonitoring() {
                                         className: "mx-auto mb-2 text-hazard"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 468,
+                                        lineNumber: 507,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2181,7 +2211,7 @@ function AdminLiveMonitoring() {
                                         children: activeWorkers.length
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 469,
+                                        lineNumber: 508,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2189,18 +2219,18 @@ function AdminLiveMonitoring() {
                                         children: "Active workers"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 470,
+                                        lineNumber: 509,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 467,
+                                lineNumber: 506,
                                 columnNumber: 11
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 466,
+                            lineNumber: 505,
                             columnNumber: 9
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -2212,7 +2242,7 @@ function AdminLiveMonitoring() {
                                         className: "mx-auto mb-2 text-steel"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 475,
+                                        lineNumber: 514,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2220,7 +2250,7 @@ function AdminLiveMonitoring() {
                                         children: monitoringStations.length
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 476,
+                                        lineNumber: 515,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2228,18 +2258,18 @@ function AdminLiveMonitoring() {
                                         children: "Camera stations"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 477,
+                                        lineNumber: 516,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 474,
+                                lineNumber: 513,
                                 columnNumber: 11
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 473,
+                            lineNumber: 512,
                             columnNumber: 9
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -2251,7 +2281,7 @@ function AdminLiveMonitoring() {
                                         className: "mx-auto mb-2 text-safe"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 482,
+                                        lineNumber: 521,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2259,7 +2289,7 @@ function AdminLiveMonitoring() {
                                         children: Object.values(complianceData).filter((c)=>c.compliance_status === 'compliant').length
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 483,
+                                        lineNumber: 522,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2267,18 +2297,18 @@ function AdminLiveMonitoring() {
                                         children: "Compliant"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 486,
+                                        lineNumber: 525,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 481,
+                                lineNumber: 520,
                                 columnNumber: 11
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 480,
+                            lineNumber: 519,
                             columnNumber: 9
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -2290,7 +2320,7 @@ function AdminLiveMonitoring() {
                                         className: "mx-auto mb-2 text-corrosive"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 491,
+                                        lineNumber: 530,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2298,7 +2328,7 @@ function AdminLiveMonitoring() {
                                         children: Object.values(complianceData).filter((c)=>c.compliance_status === 'violation').length
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 492,
+                                        lineNumber: 531,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2306,24 +2336,24 @@ function AdminLiveMonitoring() {
                                         children: "Violations"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 495,
+                                        lineNumber: 534,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 490,
+                                lineNumber: 529,
                                 columnNumber: 11
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 489,
+                            lineNumber: 528,
                             columnNumber: 9
                         }, this)
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                    lineNumber: 465,
+                    lineNumber: 504,
                     columnNumber: 7
                 }, this),
                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2339,7 +2369,7 @@ function AdminLiveMonitoring() {
                                                 size: 18
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 506,
+                                                lineNumber: 545,
                                                 columnNumber: 15
                                             }, this),
                                             "Active workers",
@@ -2352,18 +2382,18 @@ function AdminLiveMonitoring() {
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 508,
+                                                lineNumber: 547,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 505,
+                                        lineNumber: 544,
                                         columnNumber: 13
                                     }, this)
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                    lineNumber: 504,
+                                    lineNumber: 543,
                                     columnNumber: 11
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -2375,7 +2405,7 @@ function AdminLiveMonitoring() {
                                                 className: "mx-auto mb-3 opacity-50"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 516,
+                                                lineNumber: 555,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2383,7 +2413,7 @@ function AdminLiveMonitoring() {
                                                 children: "No workers currently checked in"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 517,
+                                                lineNumber: 556,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2391,7 +2421,7 @@ function AdminLiveMonitoring() {
                                                 children: "Workers appear here after scanning a QR code and checking into a zone"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 518,
+                                                lineNumber: 557,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -2402,7 +2432,7 @@ function AdminLiveMonitoring() {
                                                 children: "Refresh worker list"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 519,
+                                                lineNumber: 558,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2413,47 +2443,47 @@ function AdminLiveMonitoring() {
                                                         children: "Troubleshooting"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 530,
+                                                        lineNumber: 569,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                         children: "— Make sure workers have scanned QR codes"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 531,
+                                                        lineNumber: 570,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                         children: "— Check browser console (F12) for errors"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 532,
+                                                        lineNumber: 571,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                         children: "— Verify database has worker_zone_map entries"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 533,
+                                                        lineNumber: 572,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                         children: "— Try clicking Refresh above"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 534,
+                                                        lineNumber: 573,
                                                         columnNumber: 19
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 529,
+                                                lineNumber: 568,
                                                 columnNumber: 17
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 515,
+                                        lineNumber: 554,
                                         columnNumber: 15
                                     }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                         className: "space-y-3",
@@ -2472,7 +2502,7 @@ function AdminLiveMonitoring() {
                                                                 children: worker.worker_name
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 556,
+                                                                lineNumber: 595,
                                                                 columnNumber: 25
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
@@ -2480,13 +2510,13 @@ function AdminLiveMonitoring() {
                                                                 children: compliance.status
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 559,
+                                                                lineNumber: 598,
                                                                 columnNumber: 25
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 555,
+                                                        lineNumber: 594,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2496,14 +2526,14 @@ function AdminLiveMonitoring() {
                                                                 size: 12
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 568,
+                                                                lineNumber: 607,
                                                                 columnNumber: 25
                                                             }, this),
                                                             worker.zone_name
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 567,
+                                                        lineNumber: 606,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2516,14 +2546,14 @@ function AdminLiveMonitoring() {
                                                                         size: 11
                                                                     }, void 0, false, {
                                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                        lineNumber: 574,
+                                                                        lineNumber: 613,
                                                                         columnNumber: 27
                                                                     }, this),
                                                                     worker.checked_in_at ? new Date(worker.checked_in_at).toLocaleTimeString() : "Just now"
                                                                 ]
                                                             }, void 0, true, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 573,
+                                                                lineNumber: 612,
                                                                 columnNumber: 25
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2535,20 +2565,20 @@ function AdminLiveMonitoring() {
                                                                             className: "text-steel"
                                                                         }, void 0, false, {
                                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                            lineNumber: 584,
+                                                                            lineNumber: 623,
                                                                             columnNumber: 31
                                                                         }, this),
                                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                                                             children: "Monitored"
                                                                         }, void 0, false, {
                                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                            lineNumber: 585,
+                                                                            lineNumber: 624,
                                                                             columnNumber: 31
                                                                         }, this)
                                                                     ]
                                                                 }, void 0, true, {
                                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                    lineNumber: 583,
+                                                                    lineNumber: 622,
                                                                     columnNumber: 29
                                                                 }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                                                                     children: [
@@ -2556,54 +2586,54 @@ function AdminLiveMonitoring() {
                                                                             size: 11
                                                                         }, void 0, false, {
                                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                            lineNumber: 589,
+                                                                            lineNumber: 628,
                                                                             columnNumber: 31
                                                                         }, this),
                                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                                                             children: "No camera"
                                                                         }, void 0, false, {
                                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                            lineNumber: 590,
+                                                                            lineNumber: 629,
                                                                             columnNumber: 31
                                                                         }, this)
                                                                     ]
                                                                 }, void 0, true, {
                                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                    lineNumber: 588,
+                                                                    lineNumber: 627,
                                                                     columnNumber: 29
                                                                 }, this)
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 581,
+                                                                lineNumber: 620,
                                                                 columnNumber: 25
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 572,
+                                                        lineNumber: 611,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, worker.worker_id, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 544,
+                                                lineNumber: 583,
                                                 columnNumber: 21
                                             }, this);
                                         })
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 538,
+                                        lineNumber: 577,
                                         columnNumber: 15
                                     }, this)
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                    lineNumber: 513,
+                                    lineNumber: 552,
                                     columnNumber: 11
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 503,
+                            lineNumber: 542,
                             columnNumber: 9
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -2616,19 +2646,19 @@ function AdminLiveMonitoring() {
                                                 size: 18
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 607,
+                                                lineNumber: 646,
                                                 columnNumber: 15
                                             }, this),
                                             "Send safety alert"
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 606,
+                                        lineNumber: 645,
                                         columnNumber: 13
                                     }, this)
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                    lineNumber: 605,
+                                    lineNumber: 644,
                                     columnNumber: 11
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -2642,7 +2672,7 @@ function AdminLiveMonitoring() {
                                                         children: activeWorkers.find((w)=>w.worker_id === selectedWorker)?.worker_name
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 615,
+                                                        lineNumber: 654,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2653,13 +2683,13 @@ function AdminLiveMonitoring() {
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 618,
+                                                        lineNumber: 657,
                                                         columnNumber: 19
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 614,
+                                                lineNumber: 653,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2669,7 +2699,7 @@ function AdminLiveMonitoring() {
                                                         children: "Alert type"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 624,
+                                                        lineNumber: 663,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2696,18 +2726,18 @@ function AdminLiveMonitoring() {
                                                                 children: label
                                                             }, type, false, {
                                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                lineNumber: 631,
+                                                                lineNumber: 670,
                                                                 columnNumber: 23
                                                             }, this))
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 625,
+                                                        lineNumber: 664,
                                                         columnNumber: 19
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 623,
+                                                lineNumber: 662,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2717,7 +2747,7 @@ function AdminLiveMonitoring() {
                                                         children: "Message"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 645,
+                                                        lineNumber: 684,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("textarea", {
@@ -2728,13 +2758,13 @@ function AdminLiveMonitoring() {
                                                         rows: 3
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 646,
+                                                        lineNumber: 685,
                                                         columnNumber: 19
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 644,
+                                                lineNumber: 683,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2747,7 +2777,7 @@ function AdminLiveMonitoring() {
                                                         children: sendingAlert ? "Sending…" : "Send alert"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 656,
+                                                        lineNumber: 695,
                                                         columnNumber: 19
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -2756,19 +2786,38 @@ function AdminLiveMonitoring() {
                                                         children: "Cancel"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 663,
+                                                        lineNumber: 702,
                                                         columnNumber: 19
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 655,
+                                                lineNumber: 694,
                                                 columnNumber: 17
+                                            }, this),
+                                            alertSent && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                                className: "flex items-center gap-2 text-sm text-safe bg-safe/10 border border-safe/20 rounded-md px-3 py-2",
+                                                children: [
+                                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$circle$2d$check$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__CheckCircle2$3e$__["CheckCircle2"], {
+                                                        size: 14,
+                                                        className: "flex-shrink-0"
+                                                    }, void 0, false, {
+                                                        fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                        lineNumber: 712,
+                                                        columnNumber: 21
+                                                    }, this),
+                                                    "Alert delivered to ",
+                                                    activeWorkers.find((w)=>w.worker_id === selectedWorker)?.worker_name
+                                                ]
+                                            }, void 0, true, {
+                                                fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                lineNumber: 711,
+                                                columnNumber: 19
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 613,
+                                        lineNumber: 652,
                                         columnNumber: 15
                                     }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                         className: "text-center py-8 text-steel",
@@ -2778,7 +2827,7 @@ function AdminLiveMonitoring() {
                                                 className: "mx-auto mb-3 opacity-50"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 673,
+                                                lineNumber: 719,
                                                 columnNumber: 17
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2786,30 +2835,30 @@ function AdminLiveMonitoring() {
                                                 children: "Select a worker to send an alert"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 674,
+                                                lineNumber: 720,
                                                 columnNumber: 17
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 672,
+                                        lineNumber: 718,
                                         columnNumber: 15
                                     }, this)
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                    lineNumber: 611,
+                                    lineNumber: 650,
                                     columnNumber: 11
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 604,
+                            lineNumber: 643,
                             columnNumber: 9
                         }, this)
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                    lineNumber: 501,
+                    lineNumber: 540,
                     columnNumber: 7
                 }, this),
                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -2822,7 +2871,7 @@ function AdminLiveMonitoring() {
                                         size: 18
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 685,
+                                        lineNumber: 731,
                                         columnNumber: 13
                                     }, this),
                                     "Live PPE monitoring stations",
@@ -2832,18 +2881,18 @@ function AdminLiveMonitoring() {
                                         children: "Active"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 688,
+                                        lineNumber: 734,
                                         columnNumber: 15
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 684,
+                                lineNumber: 730,
                                 columnNumber: 11
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 683,
+                            lineNumber: 729,
                             columnNumber: 9
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -2855,7 +2904,7 @@ function AdminLiveMonitoring() {
                                         className: "mx-auto mb-3 opacity-50"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 697,
+                                        lineNumber: 743,
                                         columnNumber: 15
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2863,7 +2912,7 @@ function AdminLiveMonitoring() {
                                         children: "No monitoring stations configured"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 698,
+                                        lineNumber: 744,
                                         columnNumber: 15
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2871,13 +2920,13 @@ function AdminLiveMonitoring() {
                                         children: 'Set up cameras in the "Camera Setup" tab'
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 699,
+                                        lineNumber: 745,
                                         columnNumber: 15
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 696,
+                                lineNumber: 742,
                                 columnNumber: 13
                             }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                 className: "grid grid-cols-1 lg:grid-cols-2 gap-6",
@@ -2897,33 +2946,28 @@ function AdminLiveMonitoring() {
                                                         children: station.station_name
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 714,
+                                                        lineNumber: 760,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
-                                                        variant: station.status === "active" && monitoringActive ? "safe" : "muted",
-                                                        children: station.status === "active" && monitoringActive ? "Monitoring" : station.status
+                                                        variant: station.status === "active" && (station.camera_type === "device" ? true : monitoringActive) ? "safe" : "muted",
+                                                        children: station.status === "active" && (station.camera_type === "device" ? true : monitoringActive) ? "Active" : station.status
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 715,
+                                                        lineNumber: 761,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 713,
+                                                lineNumber: 759,
                                                 columnNumber: 21
                                             }, this),
-                                            station.status === "active" && monitoringActive ? // Check camera type and render appropriate component
+                                            station.status === "active" ? // Device cameras work entirely in-browser — no need for the backend
+                                            // monitoringActive flag. IP cameras still need backend monitoring started.
                                             (()=>{
-                                                console.log(`Rendering station ${station.station_name}:`, {
-                                                    camera_type: station.camera_type,
-                                                    camera_device_id: station.camera_device_id,
-                                                    camera_url: station.camera_url,
-                                                    status: station.status
-                                                });
                                                 if (station.camera_type === "device" && station.camera_device_id) {
-                                                    console.log(`Rendering DeviceCameraStream for ${station.station_name}`);
+                                                    // Device camera: browser-side getUserMedia, always available
                                                     return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$DeviceCameraStream$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
                                                         stationId: station.id,
                                                         stationName: station.station_name,
@@ -2932,11 +2976,52 @@ function AdminLiveMonitoring() {
                                                         requiredPPE: requiredPPE
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 735,
+                                                        lineNumber: 783,
                                                         columnNumber: 29
                                                     }, this);
                                                 } else if (station.camera_url) {
-                                                    console.log(`Rendering CameraPPEOverlay for ${station.station_name}`);
+                                                    // IP/network camera: needs backend monitoring to be running
+                                                    if (!monitoringActive) {
+                                                        return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                                            className: "aspect-video bg-black rounded-lg flex items-center justify-center text-steel",
+                                                            children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                                                className: "text-center text-sm",
+                                                                children: [
+                                                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$shield$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Shield$3e$__["Shield"], {
+                                                                        size: 22,
+                                                                        className: "mx-auto mb-2 opacity-50"
+                                                                    }, void 0, false, {
+                                                                        fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                                        lineNumber: 797,
+                                                                        columnNumber: 35
+                                                                    }, this),
+                                                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
+                                                                        children: 'Click "Start monitoring" to begin'
+                                                                    }, void 0, false, {
+                                                                        fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                                        lineNumber: 798,
+                                                                        columnNumber: 35
+                                                                    }, this),
+                                                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
+                                                                        className: "text-xs mt-1 text-hazard",
+                                                                        children: "IP cameras require backend monitoring"
+                                                                    }, void 0, false, {
+                                                                        fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                                        lineNumber: 799,
+                                                                        columnNumber: 35
+                                                                    }, this)
+                                                                ]
+                                                            }, void 0, true, {
+                                                                fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                                lineNumber: 796,
+                                                                columnNumber: 33
+                                                            }, this)
+                                                        }, void 0, false, {
+                                                            fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
+                                                            lineNumber: 795,
+                                                            columnNumber: 31
+                                                        }, this);
+                                                    }
                                                     return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$CameraPPEOverlay$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
                                                         stationId: station.id,
                                                         stationName: station.station_name,
@@ -2944,11 +3029,10 @@ function AdminLiveMonitoring() {
                                                         requiredPPE: requiredPPE
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 746,
+                                                        lineNumber: 805,
                                                         columnNumber: 29
                                                     }, this);
                                                 } else {
-                                                    console.warn(`No camera configured for ${station.station_name}`);
                                                     return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                                         className: "aspect-video bg-black rounded-lg flex items-center justify-center text-steel",
                                                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2959,25 +3043,25 @@ function AdminLiveMonitoring() {
                                                                     className: "mx-auto mb-2 opacity-50"
                                                                 }, void 0, false, {
                                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                    lineNumber: 758,
+                                                                    lineNumber: 816,
                                                                     columnNumber: 33
                                                                 }, this),
                                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                                     children: "No camera configured"
                                                                 }, void 0, false, {
                                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                                    lineNumber: 759,
+                                                                    lineNumber: 817,
                                                                     columnNumber: 33
                                                                 }, this)
                                                             ]
                                                         }, void 0, true, {
                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 757,
+                                                            lineNumber: 815,
                                                             columnNumber: 31
                                                         }, this)
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                        lineNumber: 756,
+                                                        lineNumber: 814,
                                                         columnNumber: 29
                                                     }, this);
                                                 }
@@ -2991,51 +3075,20 @@ function AdminLiveMonitoring() {
                                                             className: "mx-auto mb-2 opacity-50"
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 769,
+                                                            lineNumber: 827,
                                                             columnNumber: 29
                                                         }, this),
                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                             children: "No camera configured"
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 770,
+                                                            lineNumber: 828,
                                                             columnNumber: 29
                                                         }, this)
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                    lineNumber: 768,
-                                                    columnNumber: 27
-                                                }, this) : !monitoringActive ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                                    className: "text-center text-sm",
-                                                    children: [
-                                                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$shield$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Shield$3e$__["Shield"], {
-                                                            size: 22,
-                                                            className: "mx-auto mb-2 opacity-50"
-                                                        }, void 0, false, {
-                                                            fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 774,
-                                                            columnNumber: 29
-                                                        }, this),
-                                                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                            children: "Monitoring paused"
-                                                        }, void 0, false, {
-                                                            fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 775,
-                                                            columnNumber: 29
-                                                        }, this),
-                                                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                            className: "text-xs mt-1",
-                                                            children: 'Click "Start monitoring" to begin'
-                                                        }, void 0, false, {
-                                                            fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 776,
-                                                            columnNumber: 29
-                                                        }, this)
-                                                    ]
-                                                }, void 0, true, {
-                                                    fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                    lineNumber: 773,
+                                                    lineNumber: 826,
                                                     columnNumber: 27
                                                 }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                                     className: "text-center text-sm",
@@ -3045,25 +3098,25 @@ function AdminLiveMonitoring() {
                                                             className: "mx-auto mb-2 opacity-50"
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 780,
+                                                            lineNumber: 832,
                                                             columnNumber: 29
                                                         }, this),
                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
                                                             children: "Camera offline"
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                            lineNumber: 781,
+                                                            lineNumber: 833,
                                                             columnNumber: 29
                                                         }, this)
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                    lineNumber: 779,
+                                                    lineNumber: 831,
                                                     columnNumber: 27
                                                 }, this)
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 766,
+                                                lineNumber: 824,
                                                 columnNumber: 23
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -3075,45 +3128,45 @@ function AdminLiveMonitoring() {
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                                lineNumber: 787,
+                                                lineNumber: 839,
                                                 columnNumber: 21
                                             }, this)
                                         ]
                                     }, station.id, true, {
                                         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                        lineNumber: 712,
+                                        lineNumber: 758,
                                         columnNumber: 19
                                     }, this);
                                 })
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                                lineNumber: 702,
+                                lineNumber: 748,
                                 columnNumber: 13
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                            lineNumber: 694,
+                            lineNumber: 740,
                             columnNumber: 9
                         }, this)
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-                    lineNumber: 682,
+                    lineNumber: 728,
                     columnNumber: 7
                 }, this)
             ]
         }, void 0, true, {
             fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-            lineNumber: 403,
+            lineNumber: 442,
             columnNumber: 9
         }, this)
     }, void 0, false, {
         fileName: "[project]/frontend/src/components/AdminLiveMonitoring.tsx",
-        lineNumber: 399,
+        lineNumber: 438,
         columnNumber: 5
     }, this);
 }
-_s(AdminLiveMonitoring, "TAzG3K8D62TPWIs4MgxhshGH+q0=");
+_s(AdminLiveMonitoring, "vi//PNiQtqbeu1fezpZp1o+65ag=");
 _c1 = AdminLiveMonitoring;
 var _c, _c1;
 __turbopack_context__.k.register(_c, "LoadingSkeleton");
@@ -4581,347 +4634,368 @@ var _s = __turbopack_context__.k.signature();
 ;
 ;
 ;
-// Linear interpolation helper
-function lerp(start, end, factor) {
-    return start + (end - start) * factor;
+function lerp(a, b, t) {
+    return a + (b - a) * t;
 }
 function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, requiredPPE = [] }) {
     _s();
     const videoRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
-    const canvasRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
+    // captureCanvas is hidden, sized once to video resolution, used only for toBlob()
+    const captureCanvasRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
+    // overlayCanvas is the visible layer; resized via CSS, NOT via canvas.width/height in RAF
+    const overlayCanvasRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const [detection, setDetection] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(null);
     const [loading, setLoading] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(true);
     const [error, setError] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(null);
     const [streaming, setStreaming] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
-    const [debugMode, setDebugMode] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(true); // Show console logs
     const streamRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const frameIntervalRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const animationFrameRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
-    // Smoothed box positions untuk interpolasi
+    const inFlightRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(false); // skip frame if previous request still pending
+    const detectionRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null); // stable ref for rAF closure
     const smoothedBoxesRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(new Map());
-    console.log(`DeviceCameraStream mounted:`, {
-        stationId,
-        stationName,
-        deviceId,
-        deviceLabel,
-        requiredPPE
-    });
+    // Keep ref in sync with state so the animation loop always reads latest
     (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
         "DeviceCameraStream.useEffect": ()=>{
-            console.log(`Starting camera stream for device: ${deviceId}`);
-            startCameraStream();
+            detectionRef.current = detection;
+        }
+    }["DeviceCameraStream.useEffect"], [
+        detection
+    ]);
+    // ─── Camera start/stop ────────────────────────────────────────────────────
+    const stopCameraStream = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useCallback"])({
+        "DeviceCameraStream.useCallback[stopCameraStream]": ()=>{
+            if (frameIntervalRef.current !== null) {
+                clearInterval(frameIntervalRef.current);
+                frameIntervalRef.current = null;
+            }
+            if (animationFrameRef.current !== null) {
+                cancelAnimationFrame(animationFrameRef.current);
+                animationFrameRef.current = null;
+            }
+            streamRef.current?.getTracks().forEach({
+                "DeviceCameraStream.useCallback[stopCameraStream]": (t)=>t.stop()
+            }["DeviceCameraStream.useCallback[stopCameraStream]"]);
+            streamRef.current = null;
+            setStreaming(false);
+        }
+    }["DeviceCameraStream.useCallback[stopCameraStream]"], []);
+    const startFrameCapture = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useCallback"])({
+        "DeviceCameraStream.useCallback[startFrameCapture]": ()=>{
+            /**
+     * Send a frame every FRAME_INTERVAL_MS.
+     * Key perf improvements vs the old version:
+     *  1. in-flight guard — never queue a second upload while one is running
+     *  2. lower resolution (640×480 instead of 1280×720) → smaller JPEG, faster inference
+     *  3. capture canvas is sized once on first frame, not every tick
+     *  4. JPEG quality 0.6 (was 0.7) — unnoticeable for PPE detection, meaningful bandwidth drop
+     */ const FRAME_INTERVAL_MS = 2000; // 0.5 fps — matches backend MIN_FRAME_INTERVAL_S=0.5
+            // but gives the Railway CPU breathing room between uploads
+            frameIntervalRef.current = window.setInterval({
+                "DeviceCameraStream.useCallback[startFrameCapture]": async ()=>{
+                    const video = videoRef.current;
+                    const canvas = captureCanvasRef.current;
+                    if (!video || !canvas || !streaming) return;
+                    if (inFlightRef.current) return; // previous request still in flight — skip
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx) return;
+                    // Size capture canvas once to capped resolution (640×360 keeps aspect ratio)
+                    const targetW = Math.min(video.videoWidth, 640);
+                    const targetH = Math.round(targetW / video.videoWidth * video.videoHeight);
+                    if (canvas.width !== targetW || canvas.height !== targetH) {
+                        canvas.width = targetW;
+                        canvas.height = targetH;
+                    }
+                    ctx.drawImage(video, 0, 0, targetW, targetH);
+                    canvas.toBlob({
+                        "DeviceCameraStream.useCallback[startFrameCapture]": async (blob)=>{
+                            if (!blob) return;
+                            inFlightRef.current = true;
+                            try {
+                                const formData = new FormData();
+                                formData.append("image", blob, "frame.jpg");
+                                formData.append("station_id", stationId);
+                                formData.append("required_ppe", JSON.stringify(requiredPPE));
+                                const res = await fetch(`${("TURBOPACK compile-time value", "http://localhost:8000")}/camera/detect-frame`, {
+                                    method: "POST",
+                                    body: formData
+                                });
+                                if (res.ok) {
+                                    const data = await res.json();
+                                    setDetection(data);
+                                    setError(null);
+                                    updateSmoothedBoxTargets(data);
+                                } else {
+                                    setError(`Detection error ${res.status}`);
+                                }
+                            } catch (e) {
+                                setError(`Network error: ${e.message}`);
+                            } finally{
+                                inFlightRef.current = false;
+                            }
+                        }
+                    }["DeviceCameraStream.useCallback[startFrameCapture]"], "image/jpeg", 0.6 // lower quality = faster upload + inference, still accurate for PPE
+                    );
+                }
+            }["DeviceCameraStream.useCallback[startFrameCapture]"], FRAME_INTERVAL_MS);
+        }
+    }["DeviceCameraStream.useCallback[startFrameCapture]"], [
+        stationId,
+        requiredPPE,
+        streaming
+    ]);
+    // ─── Smoothed bounding boxes ──────────────────────────────────────────────
+    function updateSmoothedBoxTargets(data) {
+        const next = new Map();
+        data.detections.forEach((det)=>{
+            // Coarse grid key so the same object gets the same key across frames
+            const key = `${det.class}-${Math.round(det.box[0] / 50)}-${Math.round(det.box[1] / 50)}`;
+            const existing = smoothedBoxesRef.current.get(key);
+            next.set(key, {
+                current: existing ? existing.current : det.box,
+                target: det.box,
+                class: det.class,
+                confidence: det.confidence
+            });
+        });
+        smoothedBoxesRef.current = next;
+    }
+    // ─── Animation loop ───────────────────────────────────────────────────────
+    const startAnimation = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useCallback"])({
+        "DeviceCameraStream.useCallback[startAnimation]": ()=>{
+            if (animationFrameRef.current !== null) return;
+            // Pre-compute DPR once — never changes during a session
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            let lastOverlayW = 0;
+            let lastOverlayH = 0;
+            const tick = {
+                "DeviceCameraStream.useCallback[startAnimation].tick": ()=>{
+                    animationFrameRef.current = requestAnimationFrame(tick);
+                    const canvas = overlayCanvasRef.current;
+                    const video = videoRef.current;
+                    if (!canvas || !video) return;
+                    const rect = canvas.getBoundingClientRect();
+                    const w = Math.round(rect.width);
+                    const h = Math.round(rect.height);
+                    if (w === 0 || h === 0) return;
+                    // Only resize the canvas backing store when the CSS size actually changes.
+                    // This is the core fix: previously canvas.width/height were set every frame,
+                    // clearing the context and causing the visible flash / jitter.
+                    if (w !== lastOverlayW || h !== lastOverlayH) {
+                        canvas.width = w * dpr;
+                        canvas.height = h * dpr;
+                        lastOverlayW = w;
+                        lastOverlayH = h;
+                    }
+                    const ctx = canvas.getContext("2d", {
+                        alpha: true
+                    });
+                    if (!ctx) return;
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    ctx.clearRect(0, 0, w, h);
+                    if (!detectionRef.current || smoothedBoxesRef.current.size === 0) return;
+                    // Interpolate each box 25% toward target per frame (~60fps → reaches within 2px in ~12 frames)
+                    const LERP = 0.25;
+                    smoothedBoxesRef.current.forEach({
+                        "DeviceCameraStream.useCallback[startAnimation].tick": (box)=>{
+                            const [cx1, cy1, cx2, cy2] = box.current;
+                            const [tx1, ty1, tx2, ty2] = box.target;
+                            const dx = Math.max(Math.abs(cx1 - tx1), Math.abs(cy1 - ty1), Math.abs(cx2 - tx2), Math.abs(cy2 - ty2));
+                            box.current = dx > 1 ? [
+                                lerp(cx1, tx1, LERP),
+                                lerp(cy1, ty1, LERP),
+                                lerp(cx2, tx2, LERP),
+                                lerp(cy2, ty2, LERP)
+                            ] : box.target;
+                        }
+                    }["DeviceCameraStream.useCallback[startAnimation].tick"]);
+                    // Map native video coords → displayed canvas coords (object-cover geometry)
+                    const vw = video.videoWidth || 1;
+                    const vh = video.videoHeight || 1;
+                    const scale = Math.max(w / vw, h / vh);
+                    const offsetX = (w - vw * scale) / 2;
+                    const offsetY = (h - vh * scale) / 2;
+                    smoothedBoxesRef.current.forEach({
+                        "DeviceCameraStream.useCallback[startAnimation].tick": (box)=>{
+                            const [x1, y1, x2, y2] = box.current;
+                            const left = offsetX + x1 * scale;
+                            const top = offsetY + y1 * scale;
+                            const bw = (x2 - x1) * scale;
+                            const bh = (y2 - y1) * scale;
+                            const isMissing = box.class.startsWith("no_");
+                            const isPPE = [
+                                "Helmet",
+                                "Gloves",
+                                "Vest",
+                                "Boots",
+                                "Goggles",
+                                "Mask"
+                            ].includes(box.class);
+                            const isPerson = box.class === "Person";
+                            const color = isMissing ? "#ef4444" : isPPE ? "#22c55e" : isPerson ? "#3b82f6" : "#f59e0b";
+                            ctx.strokeStyle = color;
+                            ctx.lineWidth = 2.5;
+                            // Corner-accent style bounding box
+                            const cLen = Math.min(18, bw * 0.15, bh * 0.15);
+                            const corners = [
+                                [
+                                    left,
+                                    top + cLen,
+                                    left,
+                                    top,
+                                    left + cLen,
+                                    top
+                                ],
+                                [
+                                    left + bw - cLen,
+                                    top,
+                                    left + bw,
+                                    top,
+                                    left + bw,
+                                    top + cLen
+                                ],
+                                [
+                                    left + bw,
+                                    top + bh - cLen,
+                                    left + bw,
+                                    top + bh,
+                                    left + bw - cLen,
+                                    top + bh
+                                ],
+                                [
+                                    left + cLen,
+                                    top + bh,
+                                    left,
+                                    top + bh,
+                                    left,
+                                    top + bh - cLen
+                                ]
+                            ];
+                            corners.forEach({
+                                "DeviceCameraStream.useCallback[startAnimation].tick": ([ax, ay, mx, my, bx, by])=>{
+                                    ctx.beginPath();
+                                    ctx.moveTo(ax, ay);
+                                    ctx.lineTo(mx, my);
+                                    ctx.lineTo(bx, by);
+                                    ctx.stroke();
+                                }
+                            }["DeviceCameraStream.useCallback[startAnimation].tick"]);
+                            // Label
+                            const label = `${box.class} ${Math.round(box.confidence * 100)}%`;
+                            ctx.font = "bold 11px system-ui, sans-serif";
+                            const tw = ctx.measureText(label).width;
+                            const pad = 5;
+                            const lh = 18;
+                            const lx = left;
+                            const ly = top - lh - 3 > 0 ? top - lh - 3 : top + 3;
+                            ctx.shadowColor = "rgba(0,0,0,0.6)";
+                            ctx.shadowBlur = 3;
+                            ctx.fillStyle = color;
+                            ctx.fillRect(lx, ly, tw + pad * 2, lh);
+                            ctx.shadowBlur = 0;
+                            ctx.fillStyle = "#fff";
+                            ctx.fillText(label, lx + pad, ly + 13);
+                        }
+                    }["DeviceCameraStream.useCallback[startAnimation].tick"]);
+                }
+            }["DeviceCameraStream.useCallback[startAnimation].tick"];
+            animationFrameRef.current = requestAnimationFrame(tick);
+        }
+    }["DeviceCameraStream.useCallback[startAnimation]"], []);
+    // ─── Lifecycle ────────────────────────────────────────────────────────────
+    (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
+        "DeviceCameraStream.useEffect": ()=>{
+            let cancelled = false;
+            async function init() {
+                try {
+                    const constraints = {
+                        video: deviceId ? {
+                            deviceId: {
+                                exact: deviceId
+                            },
+                            width: {
+                                ideal: 640
+                            },
+                            height: {
+                                ideal: 480
+                            }
+                        } : {
+                            width: {
+                                ideal: 640
+                            },
+                            height: {
+                                ideal: 480
+                            }
+                        }
+                    };
+                    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    if (cancelled) {
+                        stream.getTracks().forEach({
+                            "DeviceCameraStream.useEffect.init": (t)=>t.stop()
+                        }["DeviceCameraStream.useEffect.init"]);
+                        return;
+                    }
+                    streamRef.current = stream;
+                    if (videoRef.current) {
+                        videoRef.current.srcObject = stream;
+                        videoRef.current.onloadedmetadata = ({
+                            "DeviceCameraStream.useEffect.init": ()=>{
+                                if (cancelled) return;
+                                videoRef.current?.play();
+                                setStreaming(true);
+                                setLoading(false);
+                                setError(null);
+                            }
+                        })["DeviceCameraStream.useEffect.init"];
+                    }
+                } catch (err) {
+                    if (cancelled) return;
+                    setError(err.name === "NotAllowedError" ? "Camera permission denied" : `Cannot access camera: ${err.message}`);
+                    setLoading(false);
+                }
+            }
+            init();
+            startAnimation();
             return ({
                 "DeviceCameraStream.useEffect": ()=>{
-                    console.log(`Stopping camera stream for device: ${deviceId}`);
+                    cancelled = true;
                     stopCameraStream();
-                    // Clean up animation frame
-                    if (animationFrameRef.current) {
-                        cancelAnimationFrame(animationFrameRef.current);
-                    }
                 }
             })["DeviceCameraStream.useEffect"];
         }
     }["DeviceCameraStream.useEffect"], [
         deviceId
+    ]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Start frame capture once streaming is true
+    (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
+        "DeviceCameraStream.useEffect": ()=>{
+            if (streaming) startFrameCapture();
+        }
+    }["DeviceCameraStream.useEffect"], [
+        streaming,
+        startFrameCapture
     ]);
-    async function startCameraStream() {
-        console.log(`Requesting camera access for device: ${deviceId || 'default'}`);
-        try {
-            // Request camera access with specific device
-            const constraints = {
-                video: deviceId ? {
-                    deviceId: {
-                        exact: deviceId
-                    },
-                    width: {
-                        ideal: 1280
-                    },
-                    height: {
-                        ideal: 720
-                    }
-                } : {
-                    width: {
-                        ideal: 1280
-                    },
-                    height: {
-                        ideal: 720
-                    }
-                }
-            };
-            console.log(`getUserMedia constraints:`, constraints);
-            const stream = await navigator.mediaDevices.getUserMedia(constraints);
-            console.log(`Camera stream obtained:`, {
-                tracks: stream.getTracks().length,
-                videoTrack: stream.getVideoTracks()[0]?.label,
-                settings: stream.getVideoTracks()[0]?.getSettings()
-            });
-            streamRef.current = stream;
-            if (videoRef.current) {
-                videoRef.current.srcObject = stream;
-                videoRef.current.onloadedmetadata = ()=>{
-                    console.log(`Video metadata loaded, starting playback`);
-                    videoRef.current?.play();
-                    setStreaming(true);
-                    setLoading(false);
-                    setError(null);
-                    console.log(`Starting frame capture for PPE detection`);
-                    startFrameCapture();
-                };
-            } else {
-                console.error(`videoRef.current is null!`);
-                setError("Video element not ready");
-                setLoading(false);
-            }
-        } catch (err) {
-            console.error("Failed to access camera:", err);
-            console.error("   Error name:", err.name);
-            console.error("   Error message:", err.message);
-            setError(err.name === "NotAllowedError" ? "Camera permission denied" : `Failed to access camera: ${err.message}`);
-            setLoading(false);
-        }
-    }
-    function stopCameraStream() {
-        if (frameIntervalRef.current) {
-            clearInterval(frameIntervalRef.current);
-            frameIntervalRef.current = null;
-        }
-        if (streamRef.current) {
-            streamRef.current.getTracks().forEach((track)=>track.stop());
-            streamRef.current = null;
-        }
-        setStreaming(false);
-    }
-    function startFrameCapture() {
-        // Capture and send frames every 1 second for PPE detection
-        // Optimized from 2000ms untuk responsiveness lebih baik
-        // Masih aman untuk CPU shared Railway dengan JPEG quality 0.7
-        frameIntervalRef.current = window.setInterval(async ()=>{
-            if (!videoRef.current || !canvasRef.current || !streaming) return;
-            const video = videoRef.current;
-            const canvas = canvasRef.current;
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return;
-            // Set canvas size to match video dimensions
-            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                console.log(`Canvas sized to ${canvas.width}x${canvas.height}`);
-            }
-            // Draw current video frame to canvas
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            // Convert canvas to blob with optimized quality
-            // Quality 0.7 = good balance antara file size dan detection accuracy
-            canvas.toBlob(async (blob)=>{
-                if (!blob) {
-                    console.warn("Failed to create blob from canvas");
-                    return;
-                }
-                console.log(`Sending frame to backend (${Math.round(blob.size / 1024)}KB)`);
-                try {
-                    // Send frame to backend for PPE detection
-                    const formData = new FormData();
-                    formData.append("image", blob, "frame.jpg");
-                    formData.append("station_id", stationId);
-                    formData.append("required_ppe", JSON.stringify(requiredPPE));
-                    const response = await fetch(`${("TURBOPACK compile-time value", "http://localhost:8000")}/camera/detect-frame`, {
-                        method: "POST",
-                        body: formData
-                    });
-                    console.log(`Backend response status: ${response.status}`);
-                    if (response.ok) {
-                        const data = await response.json();
-                        console.log(`Detection result:`, data);
-                        console.log(`   - Compliant: ${data.compliant ? 'YES' : 'NO'}`);
-                        console.log(`   - Detections: ${data.detections.length} objects`);
-                        console.log(`   - Violations: ${data.violations.length > 0 ? data.violations.join(', ') : 'None'}`);
-                        console.log(`   - Inference: ${data.inference_ms}ms`);
-                        setDetection(data);
-                        setError(null);
-                        // Update target positions untuk smoothing
-                        updateSmoothedBoxTargets(data);
-                    // Animation loop akan handle drawing secara continuous
-                    } else {
-                        const errorText = await response.text();
-                        console.error(`Backend error ${response.status}:`, errorText);
-                        setError(`Detection failed: ${response.status}`);
-                    }
-                } catch (error) {
-                    console.error("Failed to process frame:", error);
-                    setError(`Network error: ${error.message}`);
-                }
-            }, "image/jpeg", 0.7); // Optimized quality: 0.7 = smaller size, faster upload, still accurate
-        }, 1000); // Send frame every 1 second (optimized from 2000ms)
-        // Start continuous animation loop untuk smooth box movement
-        startSmoothAnimation();
-    }
-    function updateSmoothedBoxTargets(detectionData) {
-        const newBoxes = new Map();
-        detectionData.detections.forEach((det, idx)=>{
-            // Create unique key based on class and approximate position
-            const key = `${det.class}-${Math.round(det.box[0] / 50)}-${Math.round(det.box[1] / 50)}`;
-            const existing = smoothedBoxesRef.current.get(key);
-            if (existing) {
-                // Update target, keep current for interpolation
-                newBoxes.set(key, {
-                    current: existing.current,
-                    target: det.box,
-                    class: det.class,
-                    confidence: det.confidence
-                });
-            } else {
-                // New detection, start at target (no smoothing on first appearance)
-                newBoxes.set(key, {
-                    current: det.box,
-                    target: det.box,
-                    class: det.class,
-                    confidence: det.confidence
-                });
-            }
-        });
-        smoothedBoxesRef.current = newBoxes;
-    }
-    function startSmoothAnimation() {
-        if (animationFrameRef.current) return; // Already running
-        const animate = ()=>{
-            if (!detection || !videoRef.current || !canvasRef.current) {
-                animationFrameRef.current = requestAnimationFrame(animate);
-                return;
-            }
-            // Interpolate all boxes towards their targets
-            const smoothingFactor = 0.2; // 0.2 = smooth but not too laggy
-            let needsUpdate = false;
-            smoothedBoxesRef.current.forEach((box, key)=>{
-                const [cx1, cy1, cx2, cy2] = box.current;
-                const [tx1, ty1, tx2, ty2] = box.target;
-                // Check if close enough to target (threshold: 2 pixels)
-                const dist = Math.max(Math.abs(cx1 - tx1), Math.abs(cy1 - ty1), Math.abs(cx2 - tx2), Math.abs(cy2 - ty2));
-                if (dist > 2) {
-                    needsUpdate = true;
-                    box.current = [
-                        lerp(cx1, tx1, smoothingFactor),
-                        lerp(cy1, ty1, smoothingFactor),
-                        lerp(cx2, tx2, smoothingFactor),
-                        lerp(cy2, ty2, smoothingFactor)
-                    ];
-                } else {
-                    // Snap to target when close enough
-                    box.current = box.target;
-                }
-            });
-            // Draw with smoothed positions
-            drawSmoothedOverlay();
-            animationFrameRef.current = requestAnimationFrame(animate);
-        };
-        animationFrameRef.current = requestAnimationFrame(animate);
-    }
-    function drawSmoothedOverlay() {
-        if (!canvasRef.current || !videoRef.current || !detection) return;
-        const canvas = canvasRef.current;
-        const video = videoRef.current;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        // Get container dimensions (displayed size, not native video resolution)
-        const container = canvas.getBoundingClientRect();
-        if (container.width === 0 || container.height === 0) return;
-        // Use lower DPR on slower devices for performance
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(container.width * dpr);
-        canvas.height = Math.round(container.height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, container.width, container.height);
-        // Calculate object-cover transformation (same logic as CameraPPEOverlay.tsx)
-        const scale = Math.max(container.width / video.videoWidth, container.height / video.videoHeight);
-        const drawnWidth = video.videoWidth * scale;
-        const drawnHeight = video.videoHeight * scale;
-        const offsetX = (container.width - drawnWidth) / 2;
-        const offsetY = (container.height - drawnHeight) / 2;
-        // Draw bounding boxes with smoothed positions
-        smoothedBoxesRef.current.forEach((smoothedBox)=>{
-            const [x1, y1, x2, y2] = smoothedBox.current;
-            // Transform coordinates from native video space to displayed canvas space
-            const left = offsetX + x1 * scale;
-            const top = offsetY + y1 * scale;
-            const width = (x2 - x1) * scale;
-            const height = (y2 - y1) * scale;
-            // Color based on detection type
-            const isPPE = [
+    // ─── Helpers ──────────────────────────────────────────────────────────────
+    function getDetectedPPE() {
+        if (!detection) return [];
+        return detection.detections.filter((d)=>[
                 "Helmet",
                 "Gloves",
                 "Vest",
                 "Boots",
                 "Goggles",
                 "Mask"
-            ].includes(smoothedBox.class);
-            const isMissing = smoothedBox.class.startsWith("no_");
-            const isPerson = smoothedBox.class === "Person";
-            const color = isMissing ? "#ef4444" : isPPE ? "#22c55e" : isPerson ? "#3b82f6" : "#f59e0b"; // Amber for other
-            // Draw corner accents (modern style)
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 3;
-            const cornerLen = Math.min(20, width * 0.15, height * 0.15);
-            // Top-left corner
-            ctx.beginPath();
-            ctx.moveTo(left, top + cornerLen);
-            ctx.lineTo(left, top);
-            ctx.lineTo(left + cornerLen, top);
-            ctx.stroke();
-            // Top-right corner
-            ctx.beginPath();
-            ctx.moveTo(left + width - cornerLen, top);
-            ctx.lineTo(left + width, top);
-            ctx.lineTo(left + width, top + cornerLen);
-            ctx.stroke();
-            // Bottom-right corner
-            ctx.beginPath();
-            ctx.moveTo(left + width, top + height - cornerLen);
-            ctx.lineTo(left + width, top + height);
-            ctx.lineTo(left + width - cornerLen, top + height);
-            ctx.stroke();
-            // Bottom-left corner
-            ctx.beginPath();
-            ctx.moveTo(left + cornerLen, top + height);
-            ctx.lineTo(left, top + height);
-            ctx.lineTo(left, top + height - cornerLen);
-            ctx.stroke();
-            // Draw label background with shadow
-            ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-            ctx.shadowBlur = 4;
-            ctx.fillStyle = color;
-            const label = `${smoothedBox.class} ${Math.round(smoothedBox.confidence * 100)}%`;
-            ctx.font = "bold 12px system-ui, -apple-system, sans-serif";
-            const textMetrics = ctx.measureText(label);
-            const padding = 6;
-            const labelWidth = textMetrics.width + padding * 2;
-            const labelHeight = 20;
-            // Position label above box, or inside if no room
-            const labelY = top - labelHeight - 4 > 0 ? top - labelHeight - 4 : top + 4;
-            ctx.fillRect(left, labelY, labelWidth, labelHeight);
-            // Draw label text
-            ctx.shadowBlur = 0;
-            ctx.fillStyle = "#ffffff";
-            ctx.fillText(label, left + padding, labelY + 14);
-        });
-    }
-    function getDetectedPPE() {
-        if (!detection) return [];
-        const ppeClasses = [
-            "Helmet",
-            "Gloves",
-            "Vest",
-            "Boots",
-            "Goggles",
-            "Mask"
-        ];
-        return detection.detections.filter((d)=>ppeClasses.includes(d.class)).map((d)=>d.class);
+            ].includes(d.class)).map((d)=>d.class);
     }
     function getViolationDetails() {
         if (!detection || detection.violations.length === 0) return null;
         return detection.violations.map((v)=>{
-            const ppe = v.replace("missing_", "").replace("_", " ");
-            return `Missing: ${ppe}`;
+            const name = v.replace(/^no_/, "").replace(/_/g, " ");
+            return `Missing: ${name}`;
         });
     }
-    const personCount = detection?.detections.filter((d)=>d.class === 'Person').length ?? 0;
+    const personCount = detection?.detections.filter((d)=>d.class === "Person").length ?? 0;
+    // ─── Render ───────────────────────────────────────────────────────────────
     return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
         className: "space-y-3",
         children: [
@@ -4935,15 +5009,27 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                         muted: true
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 439,
+                        lineNumber: 364,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("canvas", {
-                        ref: canvasRef,
-                        className: "absolute inset-0 pointer-events-none"
+                        ref: overlayCanvasRef,
+                        className: "absolute inset-0 w-full h-full pointer-events-none",
+                        style: {
+                            width: "100%",
+                            height: "100%"
+                        }
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 447,
+                        lineNumber: 372,
+                        columnNumber: 9
+                    }, this),
+                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("canvas", {
+                        ref: captureCanvasRef,
+                        className: "hidden"
+                    }, void 0, false, {
+                        fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
+                        lineNumber: 379,
                         columnNumber: 9
                     }, this),
                     streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -4953,14 +5039,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 className: "w-1.5 h-1.5 bg-white rounded-full animate-pulse"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 455,
+                                lineNumber: 384,
                                 columnNumber: 13
                             }, this),
                             "LIVE"
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 454,
+                        lineNumber: 383,
                         columnNumber: 11
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -4973,54 +5059,54 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         size: 11
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 462,
-                                        columnNumber: 60
+                                        lineNumber: 392,
+                                        columnNumber: 13
                                     }, this),
                                     deviceLabel || "Device Camera"
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 462,
+                                lineNumber: 391,
                                 columnNumber: 11
                             }, this),
                             detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                 className: "text-[10px] opacity-75 mt-0.5",
                                 children: [
                                     detection.inference_ms,
-                                    "ms • ",
+                                    "ms · ",
                                     detection.detections.length,
                                     " obj"
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 464,
+                                lineNumber: 396,
                                 columnNumber: 13
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 461,
+                        lineNumber: 390,
                         columnNumber: 9
                     }, this),
                     detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                         className: "absolute bottom-2 right-2 flex flex-col items-end gap-1.5",
                         children: [
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                className: `px-2.5 py-1.5 rounded-md backdrop-blur-sm text-xs font-medium flex items-center gap-1.5 ${detection.compliant ? 'bg-safe/90 text-black' : 'bg-corrosive/90 text-white'}`,
+                                className: `px-2.5 py-1.5 rounded-md backdrop-blur-sm text-xs font-medium flex items-center gap-1.5 ${detection.compliant ? "bg-safe/90 text-black" : "bg-corrosive/90 text-white"}`,
                                 children: detection.compliant ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                                     children: [
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$circle$2d$check$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__CheckCircle2$3e$__["CheckCircle2"], {
                                             size: 14
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 480,
+                                            lineNumber: 411,
                                             columnNumber: 19
                                         }, this),
-                                        "PPE compliant"
+                                        " PPE compliant"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 479,
+                                    lineNumber: 411,
                                     columnNumber: 17
                                 }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                                     children: [
@@ -5028,19 +5114,19 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             size: 14
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 485,
+                                            lineNumber: 413,
                                             columnNumber: 19
                                         }, this),
-                                        "PPE violation"
+                                        " PPE violation"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 484,
+                                    lineNumber: 413,
                                     columnNumber: 17
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 473,
+                                lineNumber: 405,
                                 columnNumber: 13
                             }, this),
                             personCount > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5050,27 +5136,27 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         size: 11
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 493,
+                                        lineNumber: 418,
                                         columnNumber: 17
                                     }, this),
                                     " ",
                                     personCount,
                                     " person",
-                                    personCount > 1 ? 's' : ''
+                                    personCount > 1 ? "s" : ""
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 492,
+                                lineNumber: 417,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 472,
+                        lineNumber: 404,
                         columnNumber: 11
                     }, this),
                     loading && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                        className: "absolute inset-0 bg-black/50 flex items-center justify-center",
+                        className: "absolute inset-0 bg-black/60 flex items-center justify-center",
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                             className: "text-white text-sm text-center",
                             children: [
@@ -5078,19 +5164,19 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     className: "animate-spin w-6 h-6 border-2 border-white border-t-transparent rounded-full mx-auto mb-2"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 503,
+                                    lineNumber: 428,
                                     columnNumber: 15
                                 }, this),
                                 "Starting camera…"
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 502,
+                            lineNumber: 427,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 501,
+                        lineNumber: 426,
                         columnNumber: 11
                     }, this),
                     error && streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5101,18 +5187,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 className: "flex-shrink-0 mt-0.5"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 512,
+                                lineNumber: 437,
                                 columnNumber: 13
                             }, this),
                             error
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 511,
+                        lineNumber: 436,
                         columnNumber: 11
                     }, this),
                     error && !streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                        className: "absolute inset-0 bg-black/50 flex items-center justify-center",
+                        className: "absolute inset-0 bg-black/60 flex items-center justify-center",
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                             className: "text-white text-sm text-center px-4",
                             children: [
@@ -5121,25 +5207,25 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     className: "mx-auto mb-2 opacity-50"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 521,
+                                    lineNumber: 446,
                                     columnNumber: 15
                                 }, this),
                                 error
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 520,
+                            lineNumber: 445,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 519,
+                        lineNumber: 444,
                         columnNumber: 11
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                lineNumber: 437,
+                lineNumber: 362,
                 columnNumber: 7
             }, this),
             detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -5154,7 +5240,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "Detected objects"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 534,
+                                    lineNumber: 458,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5164,17 +5250,17 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         children: "No objects detected"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 537,
+                                        lineNumber: 461,
                                         columnNumber: 19
                                     }, this) : detection.detections.map((det, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
-                                            variant: det.class === 'Person' ? 'default' : [
-                                                'Helmet',
-                                                'Gloves',
-                                                'Vest',
-                                                'Boots',
-                                                'Goggles',
-                                                'Mask'
-                                            ].includes(det.class) ? 'safe' : det.class.startsWith('no_') ? 'danger' : 'muted',
+                                            variant: det.class === "Person" ? "default" : [
+                                                "Helmet",
+                                                "Gloves",
+                                                "Vest",
+                                                "Boots",
+                                                "Goggles",
+                                                "Mask"
+                                            ].includes(det.class) ? "safe" : det.class.startsWith("no_") ? "danger" : "muted",
                                             className: "text-xs",
                                             children: [
                                                 det.class,
@@ -5184,18 +5270,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             ]
                                         }, idx, true, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 540,
+                                            lineNumber: 464,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 535,
+                                    lineNumber: 459,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 533,
+                            lineNumber: 457,
                             columnNumber: 13
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5206,7 +5292,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "PPE equipped"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 558,
+                                    lineNumber: 485,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5216,7 +5302,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         children: "No PPE detected"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 561,
+                                        lineNumber: 488,
                                         columnNumber: 19
                                     }, this) : getDetectedPPE().map((ppe, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                             className: "flex items-center gap-1 text-xs bg-safe/15 text-safe px-2 py-1 rounded",
@@ -5225,7 +5311,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                                     size: 11
                                                 }, void 0, false, {
                                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                                    lineNumber: 565,
+                                                    lineNumber: 492,
                                                     columnNumber: 23
                                                 }, this),
                                                 " ",
@@ -5233,18 +5319,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             ]
                                         }, idx, true, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 564,
+                                            lineNumber: 491,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 559,
+                                    lineNumber: 486,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 557,
+                            lineNumber: 484,
                             columnNumber: 13
                         }, this),
                         detection.violations.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5257,35 +5343,35 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             size: 12
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 576,
+                                            lineNumber: 502,
                                             columnNumber: 19
                                         }, this),
                                         " Violations"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 575,
+                                    lineNumber: 501,
                                     columnNumber: 17
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                     className: "space-y-1",
-                                    children: getViolationDetails()?.map((violation, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                    children: getViolationDetails()?.map((v, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                             className: "text-xs bg-corrosive/15 text-corrosive px-2 py-1 rounded",
-                                            children: violation
+                                            children: v
                                         }, idx, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 580,
+                                            lineNumber: 506,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 578,
+                                    lineNumber: 504,
                                     columnNumber: 17
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 574,
+                            lineNumber: 500,
                             columnNumber: 15
                         }, this),
                         requiredPPE.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5296,28 +5382,28 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "Required PPE"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 591,
+                                    lineNumber: 516,
                                     columnNumber: 17
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                     className: "flex flex-wrap gap-2",
                                     children: requiredPPE.map((ppe, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                             className: "text-xs bg-white/5 px-2 py-1 rounded capitalize",
-                                            children: ppe.replace(/_/g, ' ')
+                                            children: ppe.replace(/_/g, " ")
                                         }, idx, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 594,
+                                            lineNumber: 519,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 592,
+                                    lineNumber: 517,
                                     columnNumber: 17
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 590,
+                            lineNumber: 515,
                             columnNumber: 15
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5325,12 +5411,12 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                             children: [
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                     children: [
-                                        "Last updated: ",
+                                        "Updated: ",
                                         new Date(detection.timestamp).toLocaleTimeString()
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 604,
+                                    lineNumber: 528,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
@@ -5341,34 +5427,34 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 607,
+                                    lineNumber: 529,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 603,
+                            lineNumber: 527,
                             columnNumber: 13
                         }, this)
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                    lineNumber: 531,
+                    lineNumber: 456,
                     columnNumber: 11
                 }, this)
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                lineNumber: 530,
+                lineNumber: 455,
                 columnNumber: 9
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-        lineNumber: 435,
+        lineNumber: 361,
         columnNumber: 5
     }, this);
 }
-_s(DeviceCameraStream, "Tgprm322W+re503vf/YRcFuggus=");
+_s(DeviceCameraStream, "XkBYJqpIS9n+/5tckFSD05AUbJw=");
 _c = DeviceCameraStream;
 var _c;
 __turbopack_context__.k.register(_c, "DeviceCameraStream");
@@ -6350,6 +6436,7 @@ __turbopack_context__.s([
     "default",
     ()=>MonitoringStationSetup
 ]);
+var __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$build$2f$polyfills$2f$process$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/frontend/node_modules/next/dist/build/polyfills/process.js [app-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/frontend/node_modules/next/dist/compiled/react/jsx-dev-runtime.js [app-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/frontend/node_modules/next/dist/compiled/react/index.js [app-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$lib$2f$supabase$2f$client$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/frontend/src/lib/supabase/client.ts [app-client] (ecmascript)");
@@ -6386,6 +6473,27 @@ var _s = __turbopack_context__.k.signature();
 ;
 ;
 ;
+const API_BASE = ("TURBOPACK compile-time value", "http://localhost:8000");
+/**
+ * Tells the backend to (re)start its monitor loop for a single station,
+ * re-reading camera_url fresh from Supabase. Must be called after every
+ * create/update/status-toggle — the backend caches camera_url in memory
+ * per station_id and will NOT pick up DB changes on its own (see
+ * /camera/restart-station/{id} on the backend for why).
+ */ async function restartStationMonitor(stationId) {
+    if ("TURBOPACK compile-time falsy", 0) //TURBOPACK unreachable
+    ;
+    try {
+        const res = await fetch(`${API_BASE}/camera/restart-station/${stationId}`, {
+            method: "POST"
+        });
+        if (!res.ok) {
+            console.error("Failed to restart station monitor:", await res.text());
+        }
+    } catch (error) {
+        console.error("Failed to reach backend to restart station monitor:", error);
+    }
+}
 function MonitoringStationSetup() {
     _s();
     const [zones, setZones] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])([]);
@@ -6452,10 +6560,18 @@ function MonitoringStationSetup() {
                 // Update existing station
                 const { error } = await supabase.from("monitoring_stations").update(stationData).eq("id", editingStation);
                 if (error) throw error;
+                // Critical: the backend keeps a running monitor task per station
+                // that caches camera_url at start time. Without this call, a
+                // camera_url change (e.g. new ngrok URL) silently never takes
+                // effect until the whole backend process restarts.
+                await restartStationMonitor(editingStation);
             } else {
                 // Create new station
-                const { error } = await supabase.from("monitoring_stations").insert(stationData);
+                const { data: inserted, error } = await supabase.from("monitoring_stations").insert(stationData).select("id").single();
                 if (error) throw error;
+                if (inserted?.id && stationData.status === "active") {
+                    await restartStationMonitor(inserted.id);
+                }
             }
             // Reset form
             setStationName("");
@@ -6494,6 +6610,9 @@ function MonitoringStationSetup() {
                 status: newStatus
             }).eq("id", stationId);
             if (error) throw error;
+            // Deactivating must actually stop the backend's monitor loop (it
+            // won't stop on its own), and re-activating must (re)start it fresh.
+            await restartStationMonitor(stationId);
             await loadData();
         } catch (error) {
             console.error("Failed to update station status:", error);
@@ -6531,12 +6650,12 @@ function MonitoringStationSetup() {
                 size: 28
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                lineNumber: 208,
+                lineNumber: 250,
                 columnNumber: 9
             }, this)
         }, void 0, false, {
             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-            lineNumber: 207,
+            lineNumber: 249,
             columnNumber: 7
         }, this);
     }
@@ -6553,7 +6672,7 @@ function MonitoringStationSetup() {
                                 children: "Monitoring stations"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 217,
+                                lineNumber: 259,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -6561,13 +6680,13 @@ function MonitoringStationSetup() {
                                 children: "Set up external cameras for automated PPE monitoring"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 218,
+                                lineNumber: 260,
                                 columnNumber: 11
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 216,
+                        lineNumber: 258,
                         columnNumber: 9
                     }, this),
                     !isAddingStation && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -6577,20 +6696,20 @@ function MonitoringStationSetup() {
                                 size: 16
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 222,
+                                lineNumber: 264,
                                 columnNumber: 13
                             }, this),
                             "Add station"
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 221,
+                        lineNumber: 263,
                         columnNumber: 11
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                lineNumber: 215,
+                lineNumber: 257,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$components$2f$AnimatePresence$2f$index$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["AnimatePresence"], {
@@ -6621,7 +6740,7 @@ function MonitoringStationSetup() {
                                             children: editingStation ? "Edit monitoring station" : "Add monitoring station"
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 240,
+                                            lineNumber: 282,
                                             columnNumber: 19
                                         }, this),
                                         cameraUrl && cameraType && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
@@ -6632,25 +6751,25 @@ function MonitoringStationSetup() {
                                                     className: "mr-1"
                                                 }, void 0, false, {
                                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                    lineNumber: 243,
+                                                    lineNumber: 285,
                                                     columnNumber: 23
                                                 }, this),
                                                 "Camera configured"
                                             ]
                                         }, void 0, true, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 242,
+                                            lineNumber: 284,
                                             columnNumber: 21
                                         }, this)
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                    lineNumber: 239,
+                                    lineNumber: 281,
                                     columnNumber: 17
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 238,
+                                lineNumber: 280,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -6666,20 +6785,20 @@ function MonitoringStationSetup() {
                                                         size: 14
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 253,
+                                                        lineNumber: 295,
                                                         columnNumber: 21
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                                         children: "Step 1 — basic information"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 254,
+                                                        lineNumber: 296,
                                                         columnNumber: 21
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 252,
+                                                lineNumber: 294,
                                                 columnNumber: 19
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6692,7 +6811,7 @@ function MonitoringStationSetup() {
                                                                 children: "Station name"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 259,
+                                                                lineNumber: 301,
                                                                 columnNumber: 23
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$input$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Input"], {
@@ -6701,13 +6820,13 @@ function MonitoringStationSetup() {
                                                                 placeholder: "e.g., Chemical Storage Camera 1"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 260,
+                                                                lineNumber: 302,
                                                                 columnNumber: 23
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 258,
+                                                        lineNumber: 300,
                                                         columnNumber: 21
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6717,7 +6836,7 @@ function MonitoringStationSetup() {
                                                                 children: "Monitoring zone"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 268,
+                                                                lineNumber: 310,
                                                                 columnNumber: 23
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("select", {
@@ -6730,7 +6849,7 @@ function MonitoringStationSetup() {
                                                                         children: "Select a zone"
                                                                     }, void 0, false, {
                                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                        lineNumber: 274,
+                                                                        lineNumber: 316,
                                                                         columnNumber: 25
                                                                     }, this),
                                                                     zones.map((zone)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("option", {
@@ -6738,31 +6857,31 @@ function MonitoringStationSetup() {
                                                                             children: zone.name
                                                                         }, zone.id, false, {
                                                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                            lineNumber: 276,
+                                                                            lineNumber: 318,
                                                                             columnNumber: 27
                                                                         }, this))
                                                                 ]
                                                             }, void 0, true, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 269,
+                                                                lineNumber: 311,
                                                                 columnNumber: 23
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 267,
+                                                        lineNumber: 309,
                                                         columnNumber: 21
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 257,
+                                                lineNumber: 299,
                                                 columnNumber: 19
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 251,
+                                        lineNumber: 293,
                                         columnNumber: 17
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6778,20 +6897,20 @@ function MonitoringStationSetup() {
                                                                 size: 14
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 289,
+                                                                lineNumber: 331,
                                                                 columnNumber: 23
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                                                 children: "Step 2 — camera configuration"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 290,
+                                                                lineNumber: 332,
                                                                 columnNumber: 23
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 288,
+                                                        lineNumber: 330,
                                                         columnNumber: 21
                                                     }, this),
                                                     !showCameraSelector && (cameraUrl || cameraType) && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -6801,13 +6920,13 @@ function MonitoringStationSetup() {
                                                         children: "Change camera"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 293,
+                                                        lineNumber: 335,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 287,
+                                                lineNumber: 329,
                                                 columnNumber: 19
                                             }, this),
                                             showCameraSelector || !cameraUrl && !cameraType ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$CameraSourceSelector$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
@@ -6837,7 +6956,7 @@ function MonitoringStationSetup() {
                                                 } : undefined
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 304,
+                                                lineNumber: 346,
                                                 columnNumber: 21
                                             }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                                 className: "p-4 bg-white/5 rounded-lg border border-white/10",
@@ -6853,7 +6972,7 @@ function MonitoringStationSetup() {
                                                                         className: "text-safe"
                                                                     }, void 0, false, {
                                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                        lineNumber: 333,
+                                                                        lineNumber: 375,
                                                                         columnNumber: 27
                                                                     }, this),
                                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
@@ -6861,13 +6980,13 @@ function MonitoringStationSetup() {
                                                                         children: "Camera configured"
                                                                     }, void 0, false, {
                                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                        lineNumber: 334,
+                                                                        lineNumber: 376,
                                                                         columnNumber: 27
                                                                     }, this)
                                                                 ]
                                                             }, void 0, true, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 332,
+                                                                lineNumber: 374,
                                                                 columnNumber: 25
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
@@ -6876,13 +6995,13 @@ function MonitoringStationSetup() {
                                                                 children: cameraType?.replace("_", " ")
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                                lineNumber: 336,
+                                                                lineNumber: 378,
                                                                 columnNumber: 25
                                                             }, this)
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 331,
+                                                        lineNumber: 373,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -6890,19 +7009,19 @@ function MonitoringStationSetup() {
                                                         children: cameraType === "device" ? cameraDeviceLabel || "Device Camera" : cameraUrl
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 338,
+                                                        lineNumber: 380,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 330,
+                                                lineNumber: 372,
                                                 columnNumber: 21
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 286,
+                                        lineNumber: 328,
                                         columnNumber: 17
                                     }, this),
                                     cameraType && cameraType !== "device" && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6915,20 +7034,20 @@ function MonitoringStationSetup() {
                                                         size: 14
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 351,
+                                                        lineNumber: 393,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
                                                         children: "Optional — authentication"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 352,
+                                                        lineNumber: 394,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 350,
+                                                lineNumber: 392,
                                                 columnNumber: 21
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6938,7 +7057,7 @@ function MonitoringStationSetup() {
                                                         children: "Stream key / token"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 355,
+                                                        lineNumber: 397,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$input$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Input"], {
@@ -6948,7 +7067,7 @@ function MonitoringStationSetup() {
                                                         type: "password"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 356,
+                                                        lineNumber: 398,
                                                         columnNumber: 23
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -6956,19 +7075,19 @@ function MonitoringStationSetup() {
                                                         children: "Leave empty if the camera doesn't require authentication"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 362,
+                                                        lineNumber: 404,
                                                         columnNumber: 23
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 354,
+                                                lineNumber: 396,
                                                 columnNumber: 21
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 349,
+                                        lineNumber: 391,
                                         columnNumber: 19
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -6983,14 +7102,14 @@ function MonitoringStationSetup() {
                                                         size: 16
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 376,
+                                                        lineNumber: 418,
                                                         columnNumber: 21
                                                     }, this),
                                                     editingStation ? "Update station" : "Create station"
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 371,
+                                                lineNumber: 413,
                                                 columnNumber: 19
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -6999,35 +7118,35 @@ function MonitoringStationSetup() {
                                                 children: "Cancel"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 379,
+                                                lineNumber: 421,
                                                 columnNumber: 19
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 370,
+                                        lineNumber: 412,
                                         columnNumber: 17
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 249,
+                                lineNumber: 291,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 237,
+                        lineNumber: 279,
                         columnNumber: 13
                     }, this)
                 }, void 0, false, {
                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                    lineNumber: 231,
+                    lineNumber: 273,
                     columnNumber: 11
                 }, this)
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                lineNumber: 229,
+                lineNumber: 271,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7042,7 +7161,7 @@ function MonitoringStationSetup() {
                                 className: "mx-auto mb-3 text-steel opacity-50"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 394,
+                                lineNumber: 436,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7050,7 +7169,7 @@ function MonitoringStationSetup() {
                                 children: "No monitoring stations configured yet."
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 395,
+                                lineNumber: 437,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7058,18 +7177,18 @@ function MonitoringStationSetup() {
                                 children: "Add an external camera to automatically monitor worker safety."
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 396,
+                                lineNumber: 438,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 393,
+                        lineNumber: 435,
                         columnNumber: 13
                     }, this)
                 }, void 0, false, {
                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                    lineNumber: 392,
+                    lineNumber: 434,
                     columnNumber: 11
                 }, this) : stations.map((station)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -7089,7 +7208,7 @@ function MonitoringStationSetup() {
                                                             children: station.station_name
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                            lineNumber: 408,
+                                                            lineNumber: 450,
                                                             columnNumber: 23
                                                         }, this),
                                                         station.camera_type && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
@@ -7098,13 +7217,13 @@ function MonitoringStationSetup() {
                                                             children: station.camera_type.replace("_", " ")
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                            lineNumber: 410,
+                                                            lineNumber: 452,
                                                             columnNumber: 25
                                                         }, this)
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                    lineNumber: 407,
+                                                    lineNumber: 449,
                                                     columnNumber: 21
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7114,7 +7233,7 @@ function MonitoringStationSetup() {
                                                             size: 11
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                            lineNumber: 416,
+                                                            lineNumber: 458,
                                                             columnNumber: 23
                                                         }, this),
                                                         " ",
@@ -7122,13 +7241,13 @@ function MonitoringStationSetup() {
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                    lineNumber: 415,
+                                                    lineNumber: 457,
                                                     columnNumber: 21
                                                 }, this)
                                             ]
                                         }, void 0, true, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 406,
+                                            lineNumber: 448,
                                             columnNumber: 19
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
@@ -7136,13 +7255,13 @@ function MonitoringStationSetup() {
                                             children: station.status
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 419,
+                                            lineNumber: 461,
                                             columnNumber: 19
                                         }, this)
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                    lineNumber: 405,
+                                    lineNumber: 447,
                                     columnNumber: 17
                                 }, this),
                                 station.camera_url && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7152,7 +7271,16 @@ function MonitoringStationSetup() {
                                         children: station.status === "active" ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                                             children: [
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("img", {
-                                                    src: station.camera_url,
+                                                    // Never point this at station.camera_url directly. That
+                                                    // can be a plain http:// local/ngrok address, and Vercel
+                                                    // serves this page over https:// — the browser silently
+                                                    // blocks it as mixed content (that's the "Cannot load /
+                                                    // insecure content" console errors). The backend proxies
+                                                    // the stream instead: it pulls the frames server-side via
+                                                    // cv2.VideoCapture and re-serves them over its own https
+                                                    // Railway domain, so the browser never touches the camera
+                                                    // URL's scheme at all.
+                                                    src: `${API_BASE}/camera/station/${station.id}/mjpeg`,
                                                     alt: `${station.station_name} preview`,
                                                     className: "w-full h-full object-cover",
                                                     onError: (e)=>{
@@ -7172,7 +7300,7 @@ function MonitoringStationSetup() {
                                                     }
                                                 }, void 0, false, {
                                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                    lineNumber: 434,
+                                                    lineNumber: 476,
                                                     columnNumber: 27
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7182,20 +7310,20 @@ function MonitoringStationSetup() {
                                                             size: 12
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                            lineNumber: 455,
+                                                            lineNumber: 506,
                                                             columnNumber: 29
                                                         }, this),
                                                         "Active"
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                    lineNumber: 454,
+                                                    lineNumber: 505,
                                                     columnNumber: 27
                                                 }, this)
                                             ]
                                         }, void 0, true, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 433,
+                                            lineNumber: 475,
                                             columnNumber: 25
                                         }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                             className: "absolute inset-0 flex items-center justify-center text-steel",
@@ -7207,7 +7335,7 @@ function MonitoringStationSetup() {
                                                         className: "opacity-50"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 462,
+                                                        lineNumber: 513,
                                                         columnNumber: 29
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
@@ -7215,28 +7343,28 @@ function MonitoringStationSetup() {
                                                         children: "Camera offline"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 463,
+                                                        lineNumber: 514,
                                                         columnNumber: 29
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 461,
+                                                lineNumber: 512,
                                                 columnNumber: 27
                                             }, this)
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 460,
+                                            lineNumber: 511,
                                             columnNumber: 25
                                         }, this)
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 431,
+                                        lineNumber: 473,
                                         columnNumber: 21
                                     }, this)
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                    lineNumber: 430,
+                                    lineNumber: 472,
                                     columnNumber: 19
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7250,7 +7378,7 @@ function MonitoringStationSetup() {
                                             children: station.status === "active" ? "Deactivate" : "Activate"
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 472,
+                                            lineNumber: 523,
                                             columnNumber: 19
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -7261,12 +7389,12 @@ function MonitoringStationSetup() {
                                                 size: 14
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 486,
+                                                lineNumber: 537,
                                                 columnNumber: 21
                                             }, this)
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 481,
+                                            lineNumber: 532,
                                             columnNumber: 19
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
@@ -7278,34 +7406,34 @@ function MonitoringStationSetup() {
                                                 size: 14
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 495,
+                                                lineNumber: 546,
                                                 columnNumber: 21
                                             }, this)
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                            lineNumber: 489,
+                                            lineNumber: 540,
                                             columnNumber: 19
                                         }, this)
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                    lineNumber: 471,
+                                    lineNumber: 522,
                                     columnNumber: 17
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                            lineNumber: 404,
+                            lineNumber: 446,
                             columnNumber: 15
                         }, this)
                     }, station.id, false, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 403,
+                        lineNumber: 445,
                         columnNumber: 13
                     }, this))
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                lineNumber: 390,
+                lineNumber: 432,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -7316,12 +7444,12 @@ function MonitoringStationSetup() {
                             children: "Camera access guide"
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                            lineNumber: 507,
+                            lineNumber: 558,
                             columnNumber: 11
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 506,
+                        lineNumber: 557,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
@@ -7336,14 +7464,14 @@ function MonitoringStationSetup() {
                                                 size: 14
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 514,
+                                                lineNumber: 565,
                                                 columnNumber: 15
                                             }, this),
                                             " How to access camera stations"
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 513,
+                                        lineNumber: 564,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7354,7 +7482,7 @@ function MonitoringStationSetup() {
                                                 children: "Option 1 — local network camera"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 517,
+                                                lineNumber: 568,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7362,7 +7490,7 @@ function MonitoringStationSetup() {
                                                 children: "Connect laptop to the same network as the camera"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 518,
+                                                lineNumber: 569,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7370,7 +7498,7 @@ function MonitoringStationSetup() {
                                                 children: "Access camera web interface: http://[camera-ip]"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 519,
+                                                lineNumber: 570,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7378,7 +7506,7 @@ function MonitoringStationSetup() {
                                                 children: "Use RTSP URL: rtsp://[camera-ip]:554/stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 520,
+                                                lineNumber: 571,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7386,7 +7514,7 @@ function MonitoringStationSetup() {
                                                 children: "Option 2 — USB camera setup"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 522,
+                                                lineNumber: 573,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7394,7 +7522,7 @@ function MonitoringStationSetup() {
                                                 children: "Connect USB camera to laptop/computer"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 523,
+                                                lineNumber: 574,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7402,7 +7530,7 @@ function MonitoringStationSetup() {
                                                 children: "Use OBS Studio or similar to create an RTMP stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 524,
+                                                lineNumber: 575,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7410,7 +7538,7 @@ function MonitoringStationSetup() {
                                                 children: "Stream to: http://localhost:8080/stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 525,
+                                                lineNumber: 576,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7418,7 +7546,7 @@ function MonitoringStationSetup() {
                                                 children: "Option 3 — phone as IP camera"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 527,
+                                                lineNumber: 578,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7426,7 +7554,7 @@ function MonitoringStationSetup() {
                                                 children: "Install an IP-camera app on the phone"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 528,
+                                                lineNumber: 579,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7434,7 +7562,7 @@ function MonitoringStationSetup() {
                                                 children: "Start the server, note the IP address"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 529,
+                                                lineNumber: 580,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7442,19 +7570,19 @@ function MonitoringStationSetup() {
                                                 children: "Use URL: http://[phone-ip]:8080/video"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 530,
+                                                lineNumber: 581,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 516,
+                                        lineNumber: 567,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 512,
+                                lineNumber: 563,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7466,14 +7594,14 @@ function MonitoringStationSetup() {
                                                 size: 14
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 536,
+                                                lineNumber: 587,
                                                 columnNumber: 15
                                             }, this),
                                             " Quick setup commands"
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 535,
+                                        lineNumber: 586,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7484,7 +7612,7 @@ function MonitoringStationSetup() {
                                                 children: "# Find cameras on network"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 539,
+                                                lineNumber: 590,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7492,7 +7620,7 @@ function MonitoringStationSetup() {
                                                 children: "nmap -sn 192.168.1.0/24"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 540,
+                                                lineNumber: 591,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7500,7 +7628,7 @@ function MonitoringStationSetup() {
                                                 children: "# Test RTSP stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 541,
+                                                lineNumber: 592,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7508,7 +7636,7 @@ function MonitoringStationSetup() {
                                                 children: "ffplay rtsp://192.168.1.100:554/stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 542,
+                                                lineNumber: 593,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7516,7 +7644,7 @@ function MonitoringStationSetup() {
                                                 children: "# Create USB camera stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 543,
+                                                lineNumber: 594,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -7524,19 +7652,19 @@ function MonitoringStationSetup() {
                                                 children: "ffmpeg -f v4l2 -i /dev/video0 -f rtsp rtsp://localhost:8554/stream"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 544,
+                                                lineNumber: 595,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 538,
+                                        lineNumber: 589,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 534,
+                                lineNumber: 585,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7546,7 +7674,7 @@ function MonitoringStationSetup() {
                                         children: "Recommended camera placement"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 549,
+                                        lineNumber: 600,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("ul", {
@@ -7556,40 +7684,40 @@ function MonitoringStationSetup() {
                                                 children: "Position cameras to capture a full-body view of workers"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 551,
+                                                lineNumber: 602,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "Ensure good lighting and minimal obstructions"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 552,
+                                                lineNumber: 603,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "Cover all entry/exit points and work areas"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 553,
+                                                lineNumber: 604,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "Mount at an appropriate height (8–12 ft recommended)"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 554,
+                                                lineNumber: 605,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 550,
+                                        lineNumber: 601,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 548,
+                                lineNumber: 599,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7599,7 +7727,7 @@ function MonitoringStationSetup() {
                                         children: "Supported camera types"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 559,
+                                        lineNumber: 610,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("ul", {
@@ -7609,40 +7737,40 @@ function MonitoringStationSetup() {
                                                 children: "IP cameras with RTSP streaming"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 561,
+                                                lineNumber: 612,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "MJPEG cameras with HTTP access"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 562,
+                                                lineNumber: 613,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "USB cameras connected to local servers"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 563,
+                                                lineNumber: 614,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                 children: "Mobile phones with an IP camera app"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 564,
+                                                lineNumber: 615,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 560,
+                                        lineNumber: 611,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 558,
+                                lineNumber: 609,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7653,7 +7781,7 @@ function MonitoringStationSetup() {
                                         className: "text-safe flex-shrink-0 mt-0.5"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 569,
+                                        lineNumber: 620,
                                         columnNumber: 13
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -7663,7 +7791,7 @@ function MonitoringStationSetup() {
                                                 children: "Privacy & compliance"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 571,
+                                                lineNumber: 622,
                                                 columnNumber: 15
                                             }, this),
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("ul", {
@@ -7673,64 +7801,64 @@ function MonitoringStationSetup() {
                                                         children: "Video is processed for safety monitoring only"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 573,
+                                                        lineNumber: 624,
                                                         columnNumber: 17
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                         children: "No recording or storage of video streams"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 574,
+                                                        lineNumber: 625,
                                                         columnNumber: 17
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                         children: "Only compliance status is logged and shared"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 575,
+                                                        lineNumber: 626,
                                                         columnNumber: 17
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("li", {
                                                         children: "Follow your organization's privacy policies"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                        lineNumber: 576,
+                                                        lineNumber: 627,
                                                         columnNumber: 17
                                                     }, this)
                                                 ]
                                             }, void 0, true, {
                                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                                lineNumber: 572,
+                                                lineNumber: 623,
                                                 columnNumber: 15
                                             }, this)
                                         ]
                                     }, void 0, true, {
                                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                        lineNumber: 570,
+                                        lineNumber: 621,
                                         columnNumber: 13
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                                lineNumber: 568,
+                                lineNumber: 619,
                                 columnNumber: 11
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                        lineNumber: 511,
+                        lineNumber: 562,
                         columnNumber: 9
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-                lineNumber: 505,
+                lineNumber: 556,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/frontend/src/components/MonitoringStationSetup.tsx",
-        lineNumber: 214,
+        lineNumber: 256,
         columnNumber: 5
     }, this);
 }
