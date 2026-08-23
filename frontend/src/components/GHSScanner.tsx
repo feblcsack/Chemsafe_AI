@@ -2,7 +2,7 @@
 
 import { useRef, useState, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { detectGHS, type Detection } from "@/lib/onnx/inference";
+import { detectGHS, getSession, type Detection } from "@/lib/onnx/inference";
 import { extractText } from "@/lib/ocr/extractText";
 import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle2, ScanSearch } from "lucide-react";
@@ -37,6 +37,16 @@ export default function GHSScanner({ onResult }: Props) {
   const cameraConstraints = isMobileDevice
     ? { facingMode: "environment", width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 15, max: 24 } }
     : { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
+
+  // Kick off the ONNX model download + session compile as soon as this
+  // component mounts, in parallel with the camera permission prompt below
+  // — instead of waiting until the user's first scan attempt to start a
+  // ~12MB download. getSession() caches its promise internally, so this is
+  // a no-op if it's already loading/loaded. Errors are swallowed here on
+  // purpose: the real detectGHS() call later still surfaces them normally.
+  useEffect(() => {
+    getSession().catch(() => {});
+  }, []);
 
   useEffect(() => {
     let stream: MediaStream;
