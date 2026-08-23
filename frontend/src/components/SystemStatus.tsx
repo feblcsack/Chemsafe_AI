@@ -6,7 +6,7 @@ import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, XCircle, AlertCircle, RefreshCw } from "lucide-react";
+import { CheckCircle2, XCircle, AlertCircle, RefreshCw, Circle } from "lucide-react";
 
 interface SystemCheck {
   name: string;
@@ -77,12 +77,12 @@ export default function SystemStatus() {
       if (!apiUrl) {
         throw new Error("NEXT_PUBLIC_API_URL not configured");
       }
-      
-      const response = await fetch(`${apiUrl}/health`, { 
+
+      const response = await fetch(`${apiUrl}/health`, {
         method: "GET",
         signal: AbortSignal.timeout(5000) // 5 second timeout
       });
-      
+
       if (response.ok) {
         newChecks.push({
           name: "Backend API",
@@ -105,7 +105,7 @@ export default function SystemStatus() {
     try {
       const supabase = createClient();
       const tables = ['zones', 'worker_zone_map', 'ppe_events', 'workplace_scans', 'worker_alerts', 'monitoring_stations'];
-      
+
       for (const table of tables) {
         try {
           await supabase.from(table).select("count").limit(1);
@@ -113,7 +113,7 @@ export default function SystemStatus() {
           throw new Error(`Table "${table}" missing or inaccessible`);
         }
       }
-      
+
       newChecks.push({
         name: "Database Schema",
         status: "success",
@@ -121,7 +121,7 @@ export default function SystemStatus() {
       });
     } catch (error) {
       newChecks.push({
-        name: "Database Schema", 
+        name: "Database Schema",
         status: "error",
         message: "Schema check failed",
         details: error instanceof Error ? error.message : "Unknown error"
@@ -141,29 +141,31 @@ export default function SystemStatus() {
       case "warning":
         return <AlertCircle size={16} className="text-hazard" />;
       default:
-        return <div className="w-4 h-4 border-2 border-steel border-t-transparent rounded-full animate-spin" />;
+        return <Circle size={16} className="text-steel animate-pulse" />;
     }
   }
 
   function getStatusBadge(status: string) {
     switch (status) {
       case "success":
-        return <Badge variant="safe">OK</Badge>;
+        return <Badge variant="safe">Operational</Badge>;
       case "error":
-        return <Badge variant="danger">ERROR</Badge>;
+        return <Badge variant="danger">Error</Badge>;
       case "warning":
-        return <Badge variant="muted">WARNING</Badge>;
+        return <Badge variant="muted">Warning</Badge>;
       default:
-        return <Badge variant="muted">CHECKING</Badge>;
+        return <Badge variant="muted">Checking</Badge>;
     }
   }
+
+  const passCount = checks.filter(c => c.status === "success").length;
 
   return (
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            System Status
+          <CardTitle className="text-sm font-semibold uppercase tracking-wide">
+            System status
           </CardTitle>
           <Button
             onClick={runSystemChecks}
@@ -172,20 +174,19 @@ export default function SystemStatus() {
             size="sm"
           >
             <RefreshCw size={14} className={checking ? "animate-spin" : ""} />
-            {checking ? "Checking..." : "Refresh"}
+            {checking ? "Checking" : "Refresh"}
           </Button>
         </div>
       </CardHeader>
       <CardContent>
-        <div className="space-y-3">
+        <div className="divide-y divide-white/10 border-t border-b border-white/10">
           {checks.length === 0 ? (
-            <div className="text-center py-4 text-steel">
-              <div className="w-6 h-6 border-2 border-steel border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-              Running system checks...
+            <div className="text-center py-6 text-steel text-sm">
+              Running system checks…
             </div>
           ) : (
             checks.map((check, index) => (
-              <div key={index} className="flex items-center justify-between p-3 border border-white/10 rounded-lg">
+              <div key={index} className="flex items-center justify-between py-3">
                 <div className="flex items-center gap-3">
                   {getStatusIcon(check.status)}
                   <div>
@@ -201,13 +202,11 @@ export default function SystemStatus() {
             ))
           )}
         </div>
-        
+
         {checks.length > 0 && (
-          <div className="mt-4 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
-            <p className="text-xs text-steel">
-              <strong>System Health:</strong> {checks.filter(c => c.status === "success").length}/{checks.length} checks passed
-            </p>
-          </div>
+          <p className="text-xs text-steel mt-4">
+            {passCount}/{checks.length} checks passed
+          </p>
         )}
       </CardContent>
     </Card>

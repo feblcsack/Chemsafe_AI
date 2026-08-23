@@ -3,7 +3,7 @@
 import React, { Component, ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, RotateCcw } from "lucide-react";
 
 interface Props {
   children: ReactNode;
@@ -37,23 +37,23 @@ export default class ErrorBoundary extends Component<Props, State> {
 
       return (
         <Card className="border-corrosive/30 bg-corrosive/5">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-corrosive">
-              <AlertTriangle size={20} />
-              Something went wrong
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-corrosive text-sm font-semibold uppercase tracking-wide">
+              <AlertTriangle size={16} />
+              Module failed to load
             </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-steel text-sm mb-4">
-              {this.state.error?.message || "An unexpected error occurred"}
+              {this.state.error?.message || "An unexpected error occurred."}
             </p>
-            <Button 
+            <Button
               onClick={() => this.setState({ hasError: false })}
               variant="outline"
               size="sm"
             >
-              <RefreshCw size={14} />
-              Try again
+              <RotateCcw size={14} />
+              Retry
             </Button>
           </CardContent>
         </Card>

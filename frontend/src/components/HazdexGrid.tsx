@@ -2,7 +2,7 @@
 
 import { motion } from 'framer-motion';
 import { HazmonCard, HAZMON_DATABASE, HAZMON_TOTAL } from '@/types/hazmon';
-import { Lock, Sparkles, HelpCircle } from 'lucide-react';
+import { Lock, Star, HelpCircle } from 'lucide-react';
 import { useState } from 'react';
 
 interface HazdexGridProps {
@@ -35,73 +35,52 @@ export default function HazdexGrid({ collectedHazmons, onCardClick }: HazdexGrid
   const masteredCount = collectedHazmons.filter((h) => h.isMastered).length;
   const completionPercent = totalCount > 0 ? Math.round((collectedCount / totalCount) * 100) : 0;
 
-  const rarityBorderColors: Record<string, string> = {
-    common: 'border-steel/40',
-    uncommon: 'border-safe/40',
-    rare: 'border-blue-500/40',
-    epic: 'border-hazard/40',
-  };
-
-  const rarityTextColors: Record<string, string> = {
-    common: 'text-steel',
-    uncommon: 'text-safe',
-    rare: 'text-blue-400',
-    epic: 'text-hazard',
-  };
-
-  const rarityFillColors: Record<string, string> = {
-    common: 'bg-steel',
-    uncommon: 'bg-safe',
-    rare: 'bg-blue-400',
-    epic: 'bg-hazard',
-  };
-
   return (
     <div className="space-y-6">
-      {/* Header Stats */}
-      <div className="bg-gradient-to-br from-ink to-ink/60 rounded-xl p-6 border border-white/10">
+      {/* Header Stats — flat paper panel, no gradient */}
+      <div className="rounded-sm border border-[#1C1A16]/20 bg-[#FBF9F3] p-6">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="font-display text-3xl font-bold text-paper mb-1">Hazdex</h2>
-            <p className="text-steel text-sm">Your Hazmon collection</p>
+            <h2 className="font-display text-2xl font-bold text-[#1C1A16] mb-1">Field log</h2>
+            <p className="text-[#5B5548] text-sm">Every hazard class you've logged so far</p>
           </div>
           <div className="text-right">
-            <div className="font-display text-3xl font-bold text-paper tabular-nums">
+            <div className="font-display text-2xl font-bold text-[#1C1A16] tabular-nums">
               {collectedCount}/{totalCount}
             </div>
-            <div className="text-sm text-steel">{completionPercent}% Complete</div>
+            <div className="text-sm text-[#8A8478]">{completionPercent}% logged</div>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="relative w-full h-3 bg-white/5 rounded-full overflow-hidden">
+        {/* Progress Bar — flat ink fill, no gradient */}
+        <div className="relative w-full h-2 bg-[#1C1A16]/10 rounded-full overflow-hidden">
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: `${completionPercent}%` }}
-            transition={{ duration: 1, ease: 'easeOut' }}
-            className="absolute left-0 top-0 h-full bg-gradient-to-r from-blue-500 to-purple-500"
+            transition={{ duration: 0.8, ease: 'easeOut' }}
+            className="absolute left-0 top-0 h-full bg-[#1C1A16]"
           />
         </div>
 
         {/* Sub Stats */}
-        <div className="grid grid-cols-3 gap-4 mt-4">
+        <div className="grid grid-cols-3 gap-4 mt-5 pt-4 border-t border-dashed border-[#1C1A16]/20">
           <div className="text-center">
-            <div className="font-display text-2xl font-bold text-hazard tabular-nums">
+            <div className="font-display text-xl font-bold text-[#B8481E] tabular-nums">
               {masteredCount}
             </div>
-            <div className="text-xs text-steel">Mastered</div>
+            <div className="text-xs text-[#8A8478]">Mastered</div>
           </div>
           <div className="text-center">
-            <div className="font-display text-2xl font-bold text-safe tabular-nums">
+            <div className="font-display text-xl font-bold text-[#3D6B4F] tabular-nums">
               {collectedHazmons.reduce((sum, h) => sum + h.timesEncountered, 0)}
             </div>
-            <div className="text-xs text-steel">Total Scans</div>
+            <div className="text-xs text-[#8A8478]">Total scans</div>
           </div>
           <div className="text-center">
-            <div className="font-display text-2xl font-bold text-blue-400 tabular-nums">
+            <div className="font-display text-xl font-bold text-[#1C1A16] tabular-nums">
               {new Set(collectedHazmons.map((h) => h.ghsCategory)).size}
             </div>
-            <div className="text-xs text-steel">Categories</div>
+            <div className="text-xs text-[#8A8478]">Categories</div>
           </div>
         </div>
       </div>
@@ -110,18 +89,18 @@ export default function HazdexGrid({ collectedHazmons, onCardClick }: HazdexGrid
       <div className="flex gap-2 flex-wrap">
         {[
           { key: 'all' as const, label: 'All', count: allHazmons.length },
-          { key: 'collected' as const, label: 'Collected', count: collectedCount },
+          { key: 'collected' as const, label: 'Logged', count: collectedCount },
           { key: 'mastered' as const, label: 'Mastered', count: masteredCount },
         ].map((f) => (
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
             className={`
-              px-4 py-2 rounded-lg font-display font-semibold text-sm transition-all
+              px-4 py-1.5 rounded-full font-display font-semibold text-sm transition-colors border
               ${
                 filter === f.key
-                  ? 'bg-hazard text-ink shadow-lg shadow-hazard/20'
-                  : 'bg-white/5 text-steel hover:bg-white/10 hover:text-paper'
+                  ? 'bg-[#1C1A16] text-[#F7F4EC] border-[#1C1A16]'
+                  : 'bg-transparent text-[#5B5548] border-dashed border-[#1C1A16]/30 hover:border-[#1C1A16]/60'
               }
             `}
           >
@@ -141,9 +120,6 @@ export default function HazdexGrid({ collectedHazmons, onCardClick }: HazdexGrid
               hazmon={hazmon}
               index={index}
               onClick={() => !('isLocked' in hazmon) && onCardClick(hazmon as HazmonCard)}
-              rarityBorderColor={rarityBorderColors[hazmon.rarity]}
-              rarityTextColor={rarityTextColors[hazmon.rarity]}
-              rarityFillColor={rarityFillColors[hazmon.rarity]}
             />
           ))}
         </div>
@@ -156,82 +132,63 @@ interface HazmonGridCardProps {
   hazmon: any;
   index: number;
   onClick: () => void;
-  rarityBorderColor: string;
-  rarityTextColor: string;
-  rarityFillColor: string;
 }
 
-function HazmonGridCard({
-  hazmon,
-  index,
-  onClick,
-  rarityBorderColor,
-  rarityTextColor,
-  rarityFillColor,
-}: HazmonGridCardProps) {
+function HazmonGridCard({ hazmon, index, onClick }: HazmonGridCardProps) {
   const isLocked = 'isLocked' in hazmon;
+  const rotations = ['-rotate-1', 'rotate-1', '-rotate-[0.5deg]', 'rotate-[0.5deg]'];
+  const rotation = isLocked ? '' : rotations[index % rotations.length];
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.8 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ delay: Math.min(index * 0.04, 0.6) }}
-      whileHover={!isLocked ? { scale: 1.04, y: -2 } : {}}
-      className={`
-        relative rounded-xl overflow-hidden cursor-pointer transition-shadow
-        ${isLocked ? 'opacity-60 cursor-not-allowed' : 'hover:shadow-lg hover:shadow-black/30'}
-      `}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(index * 0.03, 0.5) }}
+      whileHover={!isLocked ? { y: -3 } : {}}
+      className={`relative cursor-pointer ${isLocked ? 'cursor-not-allowed' : ''} ${rotation}`}
       onClick={onClick}
     >
       <div
         className={`
-          relative aspect-[3/4] p-3 flex flex-col
-          bg-gradient-to-br from-ink to-black/40
-          border-2 ${isLocked ? 'border-white/10' : rarityBorderColor}
-          ${hazmon.isMastered ? 'ring-2 ring-hazard' : ''}
+          relative aspect-[3/4] p-3 flex flex-col rounded-sm bg-[#FBF9F3]
+          border ${isLocked ? 'border-dashed border-[#1C1A16]/20' : 'border-[#1C1A16]/30'}
+          ${hazmon.isMastered ? 'ring-1 ring-[#B8481E]' : ''}
         `}
       >
         {/* Dex number */}
-        <span className="absolute top-1.5 left-2 text-steel/70 text-[9px] font-display font-bold tabular-nums z-10">
+        <span className="absolute top-1.5 left-2 text-[#8A8478] text-[9px] font-display font-bold tabular-nums z-10">
           #{String(hazmon.dexNumber).padStart(2, '0')}
         </span>
 
         {/* Locked Overlay */}
         {isLocked && (
-          <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm flex flex-col items-center justify-center z-10 gap-2 text-center px-2">
-            <Lock className="w-7 h-7 text-steel" />
-            <p className="text-steel text-[11px] font-medium leading-snug">Not yet discovered</p>
+          <div className="absolute inset-0 bg-[#F7F4EC]/90 backdrop-blur-[1px] flex flex-col items-center justify-center z-10 gap-2 text-center px-2">
+            <Lock className="w-6 h-6 text-[#8A8478]" strokeWidth={1.5} />
+            <p className="text-[#8A8478] text-[10px] font-medium leading-snug font-hand">not yet found</p>
           </div>
         )}
 
         {/* Mastered Badge */}
         {hazmon.isMastered && (
           <div className="absolute top-1.5 right-1.5 z-20">
-            <Sparkles className="w-4 h-4 text-hazard" />
+            <Star className="w-3.5 h-3.5 text-[#B8481E]" fill="#B8481E" strokeWidth={0} />
           </div>
         )}
 
         {/* Artwork Area */}
-        <div
-          className="relative flex-1 rounded-lg mb-2 flex items-center justify-center"
-          style={{
-            background: isLocked
-              ? 'linear-gradient(135deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.06) 100%)'
-              : `linear-gradient(135deg, ${hazmon.primaryColor}22 0%, ${hazmon.secondaryColor}33 100%)`,
-          }}
-        >
-          <div className="text-4xl">
-            {isLocked ? <HelpCircle className="w-8 h-8 text-steel/60" /> : hazmon.iconEmoji}
+        <div className="relative flex-1 rounded-sm mb-2 flex items-center justify-center border border-dashed border-[#1C1A16]/15 bg-[#F7F4EC]">
+          <div className="text-3xl opacity-90">
+            {isLocked ? <HelpCircle className="w-7 h-7 text-[#8A8478]/60" /> : hazmon.iconEmoji}
           </div>
         </div>
 
         {/* Info */}
         <div className="space-y-0.5">
-          <h4 className={`font-display font-bold text-sm truncate ${isLocked ? 'text-paper' : rarityTextColor}`}>
+          <h4 className="font-display font-bold text-sm truncate text-[#1C1A16]">
             {isLocked ? '???' : hazmon.name}
           </h4>
-          <p className={`text-xs truncate ${isLocked ? 'text-steel/60' : 'text-steel'}`}>
-            {isLocked ? 'Scan to discover' : hazmon.subtitle}
+          <p className="text-xs truncate text-[#8A8478]">
+            {isLocked ? 'Scan to find' : hazmon.subtitle}
           </p>
 
           {/* Power Level */}
@@ -241,7 +198,7 @@ function HazmonGridCard({
                 <div
                   key={i}
                   className={`h-1 w-3 rounded-full ${
-                    i < hazmon.powerLevel ? rarityFillColor : 'bg-white/10'
+                    i < hazmon.powerLevel ? 'bg-[#1C1A16]' : 'bg-[#1C1A16]/10'
                   }`}
                 />
               ))}
@@ -250,8 +207,8 @@ function HazmonGridCard({
 
           {/* Times Encountered */}
           {!isLocked && hazmon.timesEncountered > 1 && (
-            <div className="text-steel/70 text-[10px] mt-1">
-              Encountered {hazmon.timesEncountered}x
+            <div className="text-[#8A8478] text-[10px] mt-1">
+              Seen {hazmon.timesEncountered}×
             </div>
           )}
         </div>
@@ -262,19 +219,18 @@ function HazmonGridCard({
 
 function EmptyState({ filter }: { filter: string }) {
   const messages: Record<string, string> = {
-    all: 'No Hazmons in the database yet.',
-    collected: "You haven't collected any Hazmons yet. Scan your first chemical label to start your collection.",
-    mastered: 'No Hazmons mastered yet. Complete a safety guide quiz to master a Hazmon.',
+    all: 'No hazard classes in the database yet.',
+    collected: "You haven't logged anything yet. Scan your first chemical label to start your field log.",
+    mastered: 'Nothing mastered yet. Complete a safety guide to mark a hazard class as mastered.',
   };
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white/5 border-2 border-dashed border-white/10 rounded-xl p-12 text-center"
+      className="border-2 border-dashed border-[#1C1A16]/20 rounded-sm p-12 text-center"
     >
-      <div className="text-6xl mb-4">📦</div>
-      <p className="text-steel text-lg max-w-sm mx-auto">{messages[filter]}</p>
+      <p className="font-hand text-lg text-[#5B5548] max-w-sm mx-auto">{messages[filter]}</p>
     </motion.div>
   );
 }

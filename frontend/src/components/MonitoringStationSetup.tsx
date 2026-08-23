@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Camera, Plus, Settings, Trash2, Eye, EyeOff, Loader2, CheckCircle, Zap } from "lucide-react";
+import { Camera, Plus, Settings, Trash2, Eye, EyeOff, Loader2, CheckCircle, ListChecks, Terminal, MapPin, ShieldCheck } from "lucide-react";
 
 interface Zone {
   id: string;
@@ -132,7 +132,7 @@ export default function MonitoringStationSetup() {
       setIsAddingStation(false);
       setEditingStation(null);
       setShowCameraSelector(false);
-      
+
       await loadData();
     } catch (error) {
       console.error("Failed to save station:", error);
@@ -144,7 +144,7 @@ export default function MonitoringStationSetup() {
     if (!confirm("Are you sure you want to delete this monitoring station?")) return;
 
     const supabase = createClient();
-    
+
     try {
       const { error } = await supabase
         .from("monitoring_stations")
@@ -205,7 +205,7 @@ export default function MonitoringStationSetup() {
   if (loading) {
     return (
       <div className="flex items-center justify-center p-8">
-        <Loader2 className="animate-spin" size={32} />
+        <Loader2 className="animate-spin" size={28} />
       </div>
     );
   }
@@ -214,13 +214,13 @@ export default function MonitoringStationSetup() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <div>
-          <h2 className="font-display text-xl font-bold">Monitoring Stations</h2>
+          <h2 className="font-display text-lg font-bold">Monitoring stations</h2>
           <p className="text-steel text-sm">Set up external cameras for automated PPE monitoring</p>
         </div>
         {!isAddingStation && (
           <Button onClick={() => setIsAddingStation(true)}>
             <Plus size={16} />
-            Add Station
+            Add station
           </Button>
         )}
       </div>
@@ -229,19 +229,19 @@ export default function MonitoringStationSetup() {
       <AnimatePresence>
         {isAddingStation && (
           <motion.div
-            initial={{ opacity: 0, y: -20 }}
+            initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.3 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.25 }}
           >
-            <Card className="border-hazard/30 bg-hazard/5">
+            <Card className="border-hazard/30">
               <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                  <span>{editingStation ? "Edit Monitoring Station" : "Add Monitoring Station"}</span>
+                <CardTitle className="flex items-center justify-between text-base">
+                  <span>{editingStation ? "Edit monitoring station" : "Add monitoring station"}</span>
                   {(cameraUrl && cameraType) && (
-                    <Badge className="bg-safe/20 text-safe border-safe/30">
+                    <Badge variant="safe">
                       <CheckCircle size={12} className="mr-1" />
-                      Camera Configured
+                      Camera configured
                     </Badge>
                   )}
                 </CardTitle>
@@ -249,14 +249,14 @@ export default function MonitoringStationSetup() {
               <CardContent className="space-y-6">
                 {/* Step 1: Basic Info */}
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-hazard">
-                    <Zap size={16} />
-                    <span>Step 1: Basic Information</span>
+                  <div className="flex items-center gap-2 text-xs font-semibold text-steel uppercase tracking-wide">
+                    <ListChecks size={14} />
+                    <span>Step 1 — basic information</span>
                   </div>
-                  
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium mb-2">Station Name *</label>
+                      <label className="block text-sm font-medium mb-2">Station name</label>
                       <Input
                         value={stationName}
                         onChange={(e) => setStationName(e.target.value)}
@@ -265,11 +265,11 @@ export default function MonitoringStationSetup() {
                     </div>
 
                     <div>
-                      <label className="block text-sm font-medium mb-2">Monitoring Zone *</label>
+                      <label className="block text-sm font-medium mb-2">Monitoring zone</label>
                       <select
                         value={selectedZone}
                         onChange={(e) => setSelectedZone(e.target.value)}
-                        className="w-full p-2 rounded border border-white/20 bg-white/5"
+                        className="w-full p-2 rounded-md border border-white/20 bg-white/5 text-sm"
                       >
                         <option value="">Select a zone</option>
                         {zones.map(zone => (
@@ -285,9 +285,9 @@ export default function MonitoringStationSetup() {
                 {/* Step 2: Camera Setup */}
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-hazard">
-                      <Camera size={16} />
-                      <span>Step 2: Camera Configuration</span>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-steel uppercase tracking-wide">
+                      <Camera size={14} />
+                      <span>Step 2 — camera configuration</span>
                     </div>
                     {!showCameraSelector && (cameraUrl || cameraType) && (
                       <Button
@@ -295,7 +295,7 @@ export default function MonitoringStationSetup() {
                         variant="outline"
                         size="sm"
                       >
-                        Change Camera
+                        Change camera
                       </Button>
                     )}
                   </div>
@@ -331,12 +331,12 @@ export default function MonitoringStationSetup() {
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <CheckCircle size={18} className="text-safe" />
-                          <span className="font-medium">Camera Configured</span>
+                          <span className="font-medium text-sm">Camera configured</span>
                         </div>
-                        <Badge className="capitalize">{cameraType?.replace("_", " ")}</Badge>
+                        <Badge variant="muted" className="capitalize">{cameraType?.replace("_", " ")}</Badge>
                       </div>
                       <p className="text-sm text-steel font-mono">
-                        {cameraType === "device" 
+                        {cameraType === "device"
                           ? (cameraDeviceLabel || "Device Camera")
                           : cameraUrl}
                       </p>
@@ -347,12 +347,12 @@ export default function MonitoringStationSetup() {
                 {/* Optional: Authentication */}
                 {cameraType && cameraType !== "device" && (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-steel">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-steel uppercase tracking-wide">
                       <Settings size={14} />
-                      <span>Optional: Authentication</span>
+                      <span>Optional — authentication</span>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium mb-2">Stream Key / Token</label>
+                      <label className="block text-sm font-medium mb-2">Stream key / token</label>
                       <Input
                         value={streamKey}
                         onChange={(e) => setStreamKey(e.target.value)}
@@ -360,7 +360,7 @@ export default function MonitoringStationSetup() {
                         type="password"
                       />
                       <p className="text-xs text-steel mt-1">
-                        Leave empty if camera doesn't require authentication
+                        Leave empty if the camera doesn't require authentication
                       </p>
                     </div>
                   </div>
@@ -368,13 +368,13 @@ export default function MonitoringStationSetup() {
 
                 {/* Action Buttons */}
                 <div className="flex gap-2 pt-4 border-t border-white/10">
-                  <Button 
+                  <Button
                     onClick={saveStation}
                     disabled={!stationName.trim() || !selectedZone || (!cameraUrl && !cameraType)}
                     className="flex-1"
                   >
                     <CheckCircle size={16} />
-                    {editingStation ? "Update Station" : "Create Station"}
+                    {editingStation ? "Update station" : "Create station"}
                   </Button>
                   <Button onClick={cancelEdit} variant="outline">
                     Cancel
@@ -391,32 +391,34 @@ export default function MonitoringStationSetup() {
         {stations.length === 0 ? (
           <Card className="col-span-full">
             <CardContent className="pt-8 text-center">
-              <Camera size={32} className="mx-auto mb-3 text-steel opacity-50" />
-              <p className="text-steel">No monitoring stations configured yet.</p>
-              <p className="text-sm text-steel mt-1">
-                Add external cameras to automatically monitor worker safety.
+              <Camera size={28} className="mx-auto mb-3 text-steel opacity-50" />
+              <p className="text-steel text-sm">No monitoring stations configured yet.</p>
+              <p className="text-xs text-steel mt-1">
+                Add an external camera to automatically monitor worker safety.
               </p>
             </CardContent>
           </Card>
         ) : (
           stations.map((station) => (
-            <Card key={station.id} className="border-white/10">
+            <Card key={station.id}>
               <CardContent className="pt-5">
                 <div className="flex items-start justify-between mb-3">
                   <div className="flex-1">
                     <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-display font-semibold">{station.station_name}</h3>
+                      <h3 className="font-display font-semibold text-sm">{station.station_name}</h3>
                       {station.camera_type && (
                         <Badge variant="muted" className="text-xs capitalize">
                           {station.camera_type.replace("_", " ")}
                         </Badge>
                       )}
                     </div>
-                    <p className="text-sm text-steel">{station.zone_name}</p>
+                    <p className="text-xs text-steel flex items-center gap-1">
+                      <MapPin size={11} /> {station.zone_name}
+                    </p>
                   </div>
-                  <Badge 
+                  <Badge
                     variant={
-                      station.status === "active" ? "safe" : 
+                      station.status === "active" ? "safe" :
                       station.status === "maintenance" ? "muted" : "danger"
                     }
                   >
@@ -449,7 +451,7 @@ export default function MonitoringStationSetup() {
                               }
                             }}
                           />
-                          <div className="absolute top-2 left-2 bg-green-600 text-white text-xs px-2 py-1 rounded flex items-center gap-1">
+                          <div className="absolute top-2 left-2 bg-corrosive text-white text-xs px-2 py-1 rounded flex items-center gap-1">
                             <Eye size={12} />
                             Active
                           </div>
@@ -458,7 +460,7 @@ export default function MonitoringStationSetup() {
                         <div className="absolute inset-0 flex items-center justify-center text-steel">
                           <div className="flex flex-col items-center gap-2">
                             <EyeOff size={24} className="opacity-50" />
-                            <span className="text-sm">Camera Offline</span>
+                            <span className="text-sm">Camera offline</span>
                           </div>
                         </div>
                       )}
@@ -475,7 +477,7 @@ export default function MonitoringStationSetup() {
                   >
                     {station.status === "active" ? "Deactivate" : "Activate"}
                   </Button>
-                  
+
                   <Button
                     onClick={() => startEdit(station)}
                     variant="outline"
@@ -483,7 +485,7 @@ export default function MonitoringStationSetup() {
                   >
                     <Settings size={14} />
                   </Button>
-                  
+
                   <Button
                     onClick={() => deleteStation(station.id)}
                     variant="outline"
@@ -499,72 +501,81 @@ export default function MonitoringStationSetup() {
         )}
       </div>
 
-      {/* Camera Feed Preview */}
-      <Card className="bg-blue-500/5 border-blue-500/20">
+      {/* Camera Access Guide — technical reference, cleaned up as documentation, not decorated */}
+      <Card>
         <CardHeader>
-          <CardTitle className="text-blue-500">Camera Access Guide</CardTitle>
+          <CardTitle className="text-sm font-semibold uppercase tracking-wide">
+            Camera access guide
+          </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4 text-sm">
+        <CardContent className="space-y-5 text-sm">
           <div>
-            <h4 className="font-semibold mb-2 text-blue-500">🎥 How to Access Camera Stations:</h4>
-            <div className="bg-white/5 p-3 rounded-lg space-y-2">
-              <p><strong>Option 1 - Local Network Camera:</strong></p>
-              <p className="text-steel ml-4">• Connect laptop to same WiFi as camera</p>
-              <p className="text-steel ml-4">• Access camera web interface: http://[camera-ip]</p>
-              <p className="text-steel ml-4">• Use RTSP URL: rtsp://[camera-ip]:554/stream</p>
-              
-              <p className="mt-3"><strong>Option 2 - USB Camera Setup:</strong></p>
-              <p className="text-steel ml-4">• Connect USB camera to laptop/computer</p>
-              <p className="text-steel ml-4">• Use OBS Studio or similar to create RTMP stream</p>
-              <p className="text-steel ml-4">• Stream to: http://localhost:8080/stream</p>
-              
-              <p className="mt-3"><strong>Option 3 - Phone as IP Camera:</strong></p>
-              <p className="text-steel ml-4">• Install "IP Webcam" app on Android phone</p>
-              <p className="text-steel ml-4">• Start server, get IP address</p>
-              <p className="text-steel ml-4">• Use URL: http://[phone-ip]:8080/video</p>
+            <h4 className="font-semibold mb-2 flex items-center gap-2">
+              <Camera size={14} /> How to access camera stations
+            </h4>
+            <div className="bg-white/5 p-3 rounded-lg space-y-2 text-steel">
+              <p className="text-paper font-medium">Option 1 — local network camera</p>
+              <p className="ml-4">Connect laptop to the same network as the camera</p>
+              <p className="ml-4">Access camera web interface: http://[camera-ip]</p>
+              <p className="ml-4">Use RTSP URL: rtsp://[camera-ip]:554/stream</p>
+
+              <p className="text-paper font-medium mt-3">Option 2 — USB camera setup</p>
+              <p className="ml-4">Connect USB camera to laptop/computer</p>
+              <p className="ml-4">Use OBS Studio or similar to create an RTMP stream</p>
+              <p className="ml-4">Stream to: http://localhost:8080/stream</p>
+
+              <p className="text-paper font-medium mt-3">Option 3 — phone as IP camera</p>
+              <p className="ml-4">Install an IP-camera app on the phone</p>
+              <p className="ml-4">Start the server, note the IP address</p>
+              <p className="ml-4">Use URL: http://[phone-ip]:8080/video</p>
             </div>
           </div>
 
           <div>
-            <h4 className="font-semibold mb-2 text-blue-500">🔧 Quick Setup Commands:</h4>
-            <div className="bg-black/20 p-3 rounded font-mono text-xs space-y-1">
-              <p># Find cameras on network</p>
-              <p className="text-green-400">nmap -sn 192.168.1.0/24</p>
-              <p className="mt-2"># Test RTSP stream</p>
-              <p className="text-green-400">ffplay rtsp://192.168.1.100:554/stream</p>
-              <p className="mt-2"># Create USB camera stream</p>
-              <p className="text-green-400">ffmpeg -f v4l2 -i /dev/video0 -f rtsp rtsp://localhost:8554/stream</p>
+            <h4 className="font-semibold mb-2 flex items-center gap-2">
+              <Terminal size={14} /> Quick setup commands
+            </h4>
+            <div className="bg-black/30 p-3 rounded font-mono text-xs space-y-1">
+              <p className="text-steel"># Find cameras on network</p>
+              <p className="text-safe">nmap -sn 192.168.1.0/24</p>
+              <p className="text-steel mt-2"># Test RTSP stream</p>
+              <p className="text-safe">ffplay rtsp://192.168.1.100:554/stream</p>
+              <p className="text-steel mt-2"># Create USB camera stream</p>
+              <p className="text-safe">ffmpeg -f v4l2 -i /dev/video0 -f rtsp rtsp://localhost:8554/stream</p>
             </div>
           </div>
 
           <div>
-            <h4 className="font-semibold mb-1">Recommended Camera Placement:</h4>
-            <ul className="text-steel space-y-1 ml-4">
-              <li>• Position cameras to capture full-body view of workers</li>
-              <li>• Ensure good lighting and minimal obstructions</li>
-              <li>• Cover all entry/exit points and work areas</li>
-              <li>• Mount at appropriate height (8-12 feet recommended)</li>
+            <h4 className="font-semibold mb-1.5">Recommended camera placement</h4>
+            <ul className="text-steel space-y-1 ml-4 list-disc marker:text-steel/40">
+              <li>Position cameras to capture a full-body view of workers</li>
+              <li>Ensure good lighting and minimal obstructions</li>
+              <li>Cover all entry/exit points and work areas</li>
+              <li>Mount at an appropriate height (8–12 ft recommended)</li>
             </ul>
           </div>
 
           <div>
-            <h4 className="font-semibold mb-1">Supported Camera Types:</h4>
-            <ul className="text-steel space-y-1 ml-4">
-              <li>• IP cameras with RTSP streaming</li>
-              <li>• MJPEG cameras with HTTP access</li>
-              <li>• USB cameras connected to local servers</li>
-              <li>• Mobile phones with IP camera apps</li>
+            <h4 className="font-semibold mb-1.5">Supported camera types</h4>
+            <ul className="text-steel space-y-1 ml-4 list-disc marker:text-steel/40">
+              <li>IP cameras with RTSP streaming</li>
+              <li>MJPEG cameras with HTTP access</li>
+              <li>USB cameras connected to local servers</li>
+              <li>Mobile phones with an IP camera app</li>
             </ul>
           </div>
 
-          <div>
-            <h4 className="font-semibold mb-1">Privacy & Compliance:</h4>
-            <ul className="text-steel space-y-1 ml-4">
-              <li>• Video is processed for safety monitoring only</li>
-              <li>• No recording or storage of video streams</li>
-              <li>• Only compliance status is logged and shared</li>
-              <li>• Follow your organization's privacy policies</li>
-            </ul>
+          <div className="flex items-start gap-2 p-3 bg-safe/5 border border-safe/20 rounded-lg">
+            <ShieldCheck size={16} className="text-safe flex-shrink-0 mt-0.5" />
+            <div>
+              <h4 className="font-semibold mb-1 text-safe">Privacy & compliance</h4>
+              <ul className="text-steel space-y-1">
+                <li>Video is processed for safety monitoring only</li>
+                <li>No recording or storage of video streams</li>
+                <li>Only compliance status is logged and shared</li>
+                <li>Follow your organization's privacy policies</li>
+              </ul>
+            </div>
           </div>
         </CardContent>
       </Card>

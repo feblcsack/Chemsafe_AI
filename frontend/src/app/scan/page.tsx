@@ -11,12 +11,18 @@ import QuickActionButtons, { householdQuickActions } from "@/components/QuickAct
 import { householdHazmonService } from "@/lib/hazmonService.household";
 import { GHSCategory, HazmonCard, CombinationAlert as CombinationAlertType } from "@/types/hazmon";
 import type { Detection } from "@/lib/onnx/inference";
-import { ScanGrid } from "@/components/ui/scan-grid";
-import { AnimatedGradient } from "@/components/ui/animated-gradient";
-import { ArrowLeft, Loader2, BookOpen, Shield, AlertTriangle, Sparkles, Trophy } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import {
+  ArrowLeft,
+  Loader2,
+  BookOpen,
+  ShieldCheck,
+  AlertTriangle,
+  BookMarked,
+  PhoneCall,
+  Recycle,
+  FlaskConical,
+  ChevronDown,
+} from "lucide-react";
 
 interface HazardInfo {
   class: string;
@@ -28,7 +34,8 @@ interface HazardInfo {
 // Educational content for household chemical safety
 const SAFETY_EDUCATION = {
   storage: {
-    title: "🏠 Safe Storage Practices",
+    title: "Safe storage",
+    icon: ShieldCheck,
     tips: [
       "Store chemicals in original containers with labels intact",
       "Keep hazardous products in locked cabinets away from children",
@@ -38,7 +45,8 @@ const SAFETY_EDUCATION = {
     ]
   },
   mixing: {
-    title: "⚠️ Never Mix These Common Products",
+    title: "Never mix these",
+    icon: FlaskConical,
     dangers: [
       "Bleach + Ammonia → Toxic chloramine gas",
       "Bleach + Vinegar → Toxic chlorine gas",
@@ -48,7 +56,8 @@ const SAFETY_EDUCATION = {
     ]
   },
   emergency: {
-    title: "🚨 Emergency Response",
+    title: "If something goes wrong",
+    icon: AlertTriangle,
     actions: [
       "Skin contact: Remove contaminated clothing, rinse with water for 15+ minutes",
       "Eye contact: Flush eyes with water for 15+ minutes, seek medical attention",
@@ -58,7 +67,8 @@ const SAFETY_EDUCATION = {
     ]
   },
   disposal: {
-    title: "♻️ Proper Disposal",
+    title: "Proper disposal",
+    icon: Recycle,
     guidelines: [
       "Never pour chemicals down the drain (can damage pipes/environment)",
       "Check local hazardous waste collection programs",
@@ -74,8 +84,8 @@ export default function ScanPage() {
   const [hazards, setHazards] = useState<HazardInfo[]>([]);
   const [pubchemData, setPubchemData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
-  const [showEducation, setShowEducation] = useState(true);
-  
+  const [showEducation, setShowEducation] = useState(false);
+
   // Hazmon states
   const [hazmonCard, setHazmonCard] = useState<HazmonCard | null>(null);
   const [isNewDiscovery, setIsNewDiscovery] = useState(false);
@@ -133,15 +143,15 @@ export default function ScanPage() {
   async function handleResult(dets: Detection[], text: string, conf: number) {
     setDetections(dets);
     setShowEducation(false);
-    
+
     // Process Hazmon for the primary detection
     if (dets.length > 0) {
       const primaryDetection = dets.reduce((prev, current) =>
         current.confidence > prev.confidence ? current : prev
       );
-      
+
       const ghsCategory = mapGHSToCategory(primaryDetection.class);
-      
+
       if (ghsCategory) {
         try {
           const result = await householdHazmonService.processGHSScan({
@@ -151,17 +161,17 @@ export default function ScanPage() {
             safetyRecommendation: getSafetyRec(ghsCategory),
             safetyScore: Math.min(5, Math.ceil(primaryDetection.confidence * 5)),
           });
-          
+
           setHazmonCard(result.hazmonCard);
           setIsNewDiscovery(result.isNewDiscovery);
-          
+
           if (result.combinationAlert) {
             // Show combination alert after a short delay
             setTimeout(() => {
               setCombinationAlert(result.combinationAlert!);
             }, 1500);
           }
-          
+
           // Update stats
           setHazdexStats(householdHazmonService.getHazdexStats());
         } catch (error) {
@@ -169,7 +179,7 @@ export default function ScanPage() {
         }
       }
     }
-    
+
     await lookupHazards(dets.map((d) => d.class));
 
     // Log scan (no OCR needed anymore)
@@ -199,234 +209,173 @@ export default function ScanPage() {
     }
   }
 
-  function getSeverityLevel(hazardClasses: string[]) {
-    const highRisk = ["SKULL_AND_CROSSBONES", "EXPLODING_BOMB", "HEALTH_HAZARD"];
-    const mediumRisk = ["CORROSION", "FLAME", "FLAME_OVER_CIRCLE"];
-    
-    if (hazardClasses.some(h => highRisk.some(r => h.includes(r)))) {
-      return { level: "High Risk", color: "text-red-500", bgColor: "bg-red-500/10" };
-    } else if (hazardClasses.some(h => mediumRisk.some(r => h.includes(r)))) {
-      return { level: "Medium Risk", color: "text-yellow-500", bgColor: "bg-yellow-500/10" };
-    }
-    return { level: "Low Risk", color: "text-blue-500", bgColor: "bg-blue-500/10" };
-  }
-
   return (
-    <main className="relative min-h-screen px-6 py-10 pt-24 overflow-hidden">{/* Added pt-24 for navbar */}
-      <ScanGrid />
-      <AnimatedGradient />
-      
-      <div className="relative z-10 max-w-4xl mx-auto">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm text-steel hover:text-paper transition-colors mb-6"
-        >
-          <ArrowLeft size={14} /> Back to Home
-        </Link>
+    <main className="relative min-h-screen bg-[#F7F4EC] text-[#1C1A16] font-body px-6 py-10 pt-24">
+      <style jsx global>{`
+        @import url("https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap");
+        .font-display { font-family: "Space Grotesk", sans-serif; }
+        .font-hand { font-family: "Kalam", cursive; }
+        .font-body { font-family: "Inter", sans-serif; }
+      `}</style>
+      <div
+        className="pointer-events-none fixed inset-0 z-0 opacity-[0.3]"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(transparent, transparent 35px, #D8D2C2 35px, #D8D2C2 36px)",
+        }}
+      />
 
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+      <div className="relative z-10 max-w-3xl mx-auto">
+        {/* ---- top bar: back + page identity, always visible so orientation is clear ---- */}
+        <div className="flex items-center justify-between mb-6">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm text-[#5B5548] hover:text-[#1C1A16] transition-colors"
+          >
+            <ArrowLeft size={14} /> Home
+          </Link>
+          <Link
+            href="/hazdex"
+            className="inline-flex items-center gap-1.5 text-sm font-medium border border-dashed border-[#1C1A16]/30 rounded-full px-3 py-1 hover:border-[#1C1A16]/70 transition-colors"
+          >
+            <BookMarked size={14} />
+            {hazdexStats.totalCollected}/{hazdexStats.totalPossible} logged
+          </Link>
+        </div>
+
+        {/* ---- page identity: what tool this is, no ambiguity ---- */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-center mb-8"
+          className="mb-8"
         >
-          <Badge className="mb-3">
-            <Sparkles size={14} className="mr-1" />
-            AI-Enhanced Analysis
-          </Badge>
-          <h1 className="font-display text-3xl md:text-4xl font-bold mb-2">
-            Household Chemical Safety Scanner
+          <span className="font-hand text-[#B8481E] text-base -rotate-1 inline-block mb-2">
+            household chemical scanner
+          </span>
+          <h1 className="font-display text-2xl md:text-3xl font-bold mb-2">
+            Scan a hazard label
           </h1>
-          <p className="text-steel text-sm max-w-xl mx-auto">
-            Scan hazard labels on household products to learn about risks and safe handling. 
-            All detection runs privately on your device with AI-powered insights.
+          <p className="text-[#5B5548] text-sm max-w-lg">
+            Point your camera at the pictogram on a household product. Detection
+            runs on your device — nothing is uploaded just to read a label.
           </p>
         </motion.div>
 
-        {/* Hazdex Stats Widget */}
-        {hazdexStats.totalCollected > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6"
-          >
-            <Link href="/hazdex">
-              <Card className="border-hazard/30 bg-gradient-to-r from-hazard/10 to-safe/10 hover:border-hazard/50 transition-all cursor-pointer group">
-                <CardContent className="pt-5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="text-3xl">🎴</div>
-                      <div>
-                        <p className="font-display font-bold text-paper mb-0.5">My Hazdex Collection</p>
-                        <p className="text-steel text-xs">
-                          {hazdexStats.totalCollected}/{hazdexStats.totalPossible} Hazmons • {hazdexStats.completionPercent}% Complete
-                        </p>
-                      </div>
-                    </div>
-                    <Trophy className="w-5 h-5 text-hazard group-hover:scale-110 transition-transform" />
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          </motion.div>
-        )}
-
-        {/* Quick Actions - Consistent with Worker Dashboard */}
+        {/* ---- quick nav ---- */}
         {!detections && (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
+            transition={{ delay: 0.05 }}
             className="mb-6"
           >
             <QuickActionButtons actions={householdQuickActions} />
           </motion.div>
         )}
 
-        {/* Safety Education - Show before scan */}
-        <AnimatePresence>
-          {showEducation && !detections && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.3 }}
+        {/* ---- collapsible safety reference, so it doesn't compete with the scanner ---- */}
+        {!detections && (
+          <div className="mb-8 border border-dashed border-[#1C1A16]/30 rounded-sm bg-[#FBF9F3]">
+            <button
+              onClick={() => setShowEducation((v) => !v)}
+              className="w-full flex items-center justify-between px-4 py-3 text-left"
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-                {/* Storage */}
-                <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.1 }}
-                >
-                  <Card className="border-blue-500/30 bg-blue-500/5 h-full">
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-base flex items-center gap-2">
-                        <Shield size={18} className="text-blue-500" />
-                        {SAFETY_EDUCATION.storage.title}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <ul className="space-y-2 text-sm">
-                        {SAFETY_EDUCATION.storage.tips.map((tip, i) => (
-                          <li key={i} className="flex gap-2">
-                            <span className="text-blue-500 flex-shrink-0">✓</span>
-                            <span className="text-steel">{tip}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </CardContent>
-                  </Card>
-                </motion.div>
+              <span className="inline-flex items-center gap-2 font-display font-semibold text-sm">
+                <BookOpen size={16} />
+                Safety reference — storage, mixing, emergencies, disposal
+              </span>
+              <ChevronDown
+                size={16}
+                className={`transition-transform ${showEducation ? "rotate-180" : ""}`}
+              />
+            </button>
 
-                {/* Never Mix */}
+            <AnimatePresence>
+              {showEducation && (
                 <motion.div
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.2 }}
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="overflow-hidden"
                 >
-                  <Card className="border-red-500/30 bg-red-500/5 h-full">
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-base flex items-center gap-2">
-                        <AlertTriangle size={18} className="text-red-500" />
-                        {SAFETY_EDUCATION.mixing.title}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <ul className="space-y-2 text-sm">
-                        {SAFETY_EDUCATION.mixing.dangers.map((danger, i) => (
-                          <li key={i} className="flex gap-2">
-                            <span className="text-red-500 flex-shrink-0">⚠️</span>
-                            <span className="text-steel">{danger}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </CardContent>
-                  </Card>
-                </motion.div>
+                  <div className="px-4 pb-5 pt-1 space-y-5">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {[SAFETY_EDUCATION.storage, SAFETY_EDUCATION.mixing].map((section) => {
+                        const Icon = section.icon;
+                        const items = "tips" in section ? section.tips : section.dangers;
+                        return (
+                          <div key={section.title} className="border border-dashed border-[#1C1A16]/25 rounded-sm p-4">
+                            <h3 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
+                              <Icon size={15} className="text-[#B8481E]" />
+                              {section.title}
+                            </h3>
+                            <ul className="space-y-1.5 text-xs text-[#5B5548] leading-relaxed">
+                              {items.map((item, i) => (
+                                <li key={i} className="flex gap-2">
+                                  <span className="text-[#1C1A16]/40 flex-shrink-0">—</span>
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                {/* Emergency */}
-                <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.3 }}
-                >
-                  <Card className="border-yellow-500/30 bg-yellow-500/5 h-full">
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-base flex items-center gap-2">
-                        <BookOpen size={18} className="text-yellow-500" />
-                        {SAFETY_EDUCATION.emergency.title}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <ul className="space-y-2 text-sm">
-                        {SAFETY_EDUCATION.emergency.actions.map((action, i) => (
-                          <li key={i} className="flex gap-2">
-                            <span className="text-yellow-500 flex-shrink-0">•</span>
-                            <span className="text-steel">{action}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </CardContent>
-                  </Card>
-                </motion.div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {[SAFETY_EDUCATION.emergency, SAFETY_EDUCATION.disposal].map((section) => {
+                        const Icon = section.icon;
+                        const items = "actions" in section ? section.actions : section.guidelines;
+                        return (
+                          <div key={section.title} className="border border-dashed border-[#1C1A16]/25 rounded-sm p-4">
+                            <h3 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
+                              <Icon size={15} className="text-[#B8481E]" />
+                              {section.title}
+                            </h3>
+                            <ul className="space-y-1.5 text-xs text-[#5B5548] leading-relaxed">
+                              {items.map((item, i) => (
+                                <li key={i} className="flex gap-2">
+                                  <span className="text-[#1C1A16]/40 flex-shrink-0">—</span>
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                {/* Disposal */}
-                <motion.div
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.4 }}
-                >
-                  <Card className="border-green-500/30 bg-green-500/5 h-full">
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-base flex items-center gap-2">
-                        <BookOpen size={18} className="text-green-500" />
-                        {SAFETY_EDUCATION.disposal.title}
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <ul className="space-y-2 text-sm">
-                        {SAFETY_EDUCATION.disposal.guidelines.map((guideline, i) => (
-                          <li key={i} className="flex gap-2">
-                            <span className="text-green-500 flex-shrink-0">♻</span>
-                            <span className="text-steel">{guideline}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              </div>
-
-              {/* Emergency Numbers Card */}
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.5 }}
-              >
-                <Card className="border-hazard/30 bg-hazard/5 mb-8">
-                  <CardContent className="pt-5">
-                    <div className="flex items-center justify-center gap-6 flex-wrap text-center">
-                      <div>
-                        <p className="text-sm text-steel mb-1">Poison Control (US)</p>
-                        <a href="tel:18002221222" className="text-lg font-display font-bold text-hazard hover:underline">
-                          1-800-222-1222
-                        </a>
-                      </div>
-                      <div className="h-8 w-px bg-white/20" />
-                      <div>
-                        <p className="text-sm text-steel mb-1">Emergency Services</p>
-                        <a href="tel:911" className="text-lg font-display font-bold text-corrosive hover:underline">
-                          911
-                        </a>
+                    {/* emergency numbers, kept unmistakably serious even in the paper theme */}
+                    <div className="border-2 border-[#B8481E]/40 rounded-sm p-4 bg-[#B8481E]/5">
+                      <div className="flex items-center justify-center gap-8 flex-wrap text-center">
+                        <div>
+                          <p className="text-xs text-[#5B5548] mb-1 flex items-center gap-1 justify-center">
+                            <PhoneCall size={12} /> Poison Control (US)
+                          </p>
+                          <a href="tel:18002221222" className="text-lg font-display font-bold text-[#B8481E] hover:underline">
+                            1-800-222-1222
+                          </a>
+                        </div>
+                        <div className="h-8 w-px bg-[#1C1A16]/15" />
+                        <div>
+                          <p className="text-xs text-[#5B5548] mb-1 flex items-center gap-1 justify-center">
+                            <PhoneCall size={12} /> Emergency Services
+                          </p>
+                          <a href="tel:911" className="text-lg font-display font-bold text-[#B8481E] hover:underline">
+                            911
+                          </a>
+                        </div>
                       </div>
                     </div>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
 
+        {/* ---- the scanner itself: the primary action on this page ---- */}
         <GHSScanner onResult={handleResult} />
 
         {loading && (
@@ -435,9 +384,9 @@ export default function ScanPage() {
             animate={{ opacity: 1 }}
             className="text-center mt-8"
           >
-            <div className="inline-flex items-center justify-center gap-2 text-steel">
-              <Loader2 className="animate-spin" size={20} />
-              <span>Analyzing hazard information with AI...</span>
+            <div className="inline-flex items-center justify-center gap-2 text-[#5B5548] font-hand text-base">
+              <Loader2 className="animate-spin" size={18} />
+              <span>reading the label…</span>
             </div>
           </motion.div>
         )}
@@ -451,7 +400,7 @@ export default function ScanPage() {
               transition={{ duration: 0.5 }}
               className="mt-8"
             >
-              <EnhancedHazardResult 
+              <EnhancedHazardResult
                 detections={detections}
                 hazards={hazards}
                 pubchemData={pubchemData}
@@ -468,17 +417,16 @@ export default function ScanPage() {
                     setDetections(null);
                     setHazards([]);
                     setPubchemData(null);
-                    setShowEducation(true);
                   }}
-                  className="text-sm text-hazard hover:underline font-display font-semibold"
+                  className="inline-flex items-center gap-1.5 text-sm text-[#B8481E] hover:underline font-display font-semibold"
                 >
-                  ← Scan Another Product
+                  <ArrowLeft size={14} /> Scan another product
                 </button>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
-        
+
         {/* Hazmon Card Reveal */}
         {hazmonCard && (
           <HazmonCardReveal
@@ -490,7 +438,6 @@ export default function ScanPage() {
             }}
             onViewSafety={() => {
               setHazmonCard(null);
-              // Scroll to safety info
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />

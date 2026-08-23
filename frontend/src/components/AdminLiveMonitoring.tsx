@@ -6,9 +6,9 @@ import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { 
-  Users, Camera, AlertTriangle, Send, 
-  CheckCircle2, Clock, MapPin, Eye, EyeOff, Shield
+import {
+  Users, Camera, AlertTriangle, Send,
+  CheckCircle2, Clock, MapPin, Eye, EyeOff, Shield, Play, Pause, RefreshCw
 } from "lucide-react";
 
 import CameraPPEOverlay from "@/components/CameraPPEOverlay";
@@ -80,22 +80,22 @@ export default function AdminLiveMonitoring() {
       setIsLoading(false);
     }
     init();
-    
+
     const supabase = createClient();
     const topic = 'admin-live-monitoring';
-    
+
     // Guard: Remove stale channel with same topic
     const staleChannels = supabase.getChannels().filter((ch) => ch.topic === `realtime:${topic}`);
     staleChannels.forEach((ch) => {
       console.log('Removing stale channel:', ch.topic);
       supabase.removeChannel(ch);
     });
-    
+
     console.log('Setting up admin real-time subscriptions');
-    
+
     // Create fresh channel
     const realtimeChannel = supabase.channel(topic);
-    
+
     // Add event listeners BEFORE subscribe
     realtimeChannel
       .on('postgres_changes',
@@ -135,9 +135,9 @@ export default function AdminLiveMonitoring() {
     try {
       const supabase = createClient();
       const context = await resolveCurrentUserContext();
-      
+
       console.log('Loading monitoring data for context:', context);
-      
+
       if (!context.orgId) {
         console.warn("No organization ID found");
         return;
@@ -188,7 +188,7 @@ export default function AdminLiveMonitoring() {
           profiles!worker_zone_map_worker_id_fkey (name),
           zones!worker_zone_map_zone_id_fkey (name, org_id)
         `);
-      
+
       console.log("ALL workers in database:", allWorkers);
 
       // Load active workers with zone info (filtered by org zones)
@@ -224,10 +224,10 @@ export default function AdminLiveMonitoring() {
         zone_name: w.zones?.name || "Unknown Zone",
         checked_in_at: w.checked_in_at
       }));
-      
+
       console.log("Formatted workers for display:", formattedWorkers);
       console.log("Total active workers found:", formattedWorkers.length);
-      
+
       setActiveWorkers(formattedWorkers);
 
       // Load monitoring stations with all camera fields
@@ -235,9 +235,9 @@ export default function AdminLiveMonitoring() {
         .from("monitoring_stations")
         .select("id, zone_id, station_name, camera_url, camera_type, camera_device_id, camera_device_label, status")
         .in("zone_id", formattedWorkers.map(w => w.zone_id));
-      
-      console.log("📹 Loaded monitoring stations:", stations);
-      
+
+      console.log("Loaded monitoring stations:", stations);
+
       if (!stationsError) {
         setMonitoringStations(stations || []);
       } else {
@@ -252,7 +252,7 @@ export default function AdminLiveMonitoring() {
           .eq("worker_id", worker.worker_id)
           .order("detected_at", { ascending: false })
           .limit(1);
-        
+
         return { workerId: worker.worker_id, data: data?.[0] };
       });
 
@@ -278,7 +278,7 @@ export default function AdminLiveMonitoring() {
       if (response.ok) {
         const data = await response.json();
         setMonitoringActive(data.active_monitors > 0);
-        console.log('📹 Camera monitoring status:', data);
+        console.log('Camera monitoring status:', data);
       }
     } catch (error) {
       console.error('Failed to check monitoring status:', error);
@@ -291,15 +291,15 @@ export default function AdminLiveMonitoring() {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/camera/start-monitoring`, {
         method: 'POST'
       });
-      
+
       if (!response.ok) {
         throw new Error('Failed to start monitoring');
       }
-      
+
       const data = await response.json();
-      console.log('✅ Camera monitoring started:', data);
+      console.log('Camera monitoring started:', data);
       setMonitoringActive(true);
-      alert(`Camera monitoring started!\n\n${data.count} stations now actively monitoring for PPE compliance.`);
+      alert(`Camera monitoring started.\n\n${data.count} stations now actively monitoring for PPE compliance.`);
     } catch (error) {
       console.error('Failed to start monitoring:', error);
       alert('Failed to start camera monitoring. Check console for details.');
@@ -313,13 +313,13 @@ export default function AdminLiveMonitoring() {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/camera/stop-monitoring`, {
         method: 'POST'
       });
-      
+
       if (!response.ok) {
         throw new Error('Failed to stop monitoring');
       }
-      
+
       const data = await response.json();
-      console.log('⏸️ Camera monitoring stopped:', data);
+      console.log('Camera monitoring stopped:', data);
       setMonitoringActive(false);
       alert('Camera monitoring stopped.');
     } catch (error) {
@@ -333,15 +333,15 @@ export default function AdminLiveMonitoring() {
       alert("Please select a worker and enter an alert message");
       return;
     }
-    
+
     setSendingAlert(true);
     try {
       const supabase = createClient();
       const context = await resolveCurrentUserContext();
-      
+
       const worker = activeWorkers.find(w => w.worker_id === selectedWorker);
-      
-      console.log("📤 Sending alert to worker:", {
+
+      console.log("Sending alert to worker:", {
         worker_id: selectedWorker,
         worker_name: worker?.worker_name,
         zone_id: worker?.zone_id,
@@ -359,16 +359,16 @@ export default function AdminLiveMonitoring() {
       }).select();
 
       if (error) {
-        console.error("❌ Failed to insert alert:", error);
+        console.error("Failed to insert alert:", error);
         throw error;
       }
 
-      console.log("✅ Alert sent successfully:", data);
+      console.log("Alert sent successfully:", data);
       console.log("Worker should receive real-time notification now!");
-      
+
       setAlertMessage("");
       setSelectedWorker(null);
-      alert(`Alert sent successfully to ${worker?.worker_name}!\n\nThe worker should see the alert immediately on their dashboard.`);
+      alert(`Alert sent to ${worker?.worker_name}.\n\nThe worker should see the alert immediately on their dashboard.`);
     } catch (error) {
       console.error("Failed to send alert:", error);
       alert("Failed to send alert. Please try again.");
@@ -380,7 +380,7 @@ export default function AdminLiveMonitoring() {
   function getComplianceStatus(workerId: string) {
     const status = complianceData[workerId];
     if (!status) return { status: "unknown", color: "text-steel", bg: "bg-steel/20" };
-    
+
     switch (status.compliance_status) {
       case "compliant":
         return { status: "Compliant", color: "text-safe", bg: "bg-safe/20" };
@@ -402,55 +402,60 @@ export default function AdminLiveMonitoring() {
       ) : (
         <>
       {/* Camera Monitoring Control */}
-      <Card className="border-blue-500/30 bg-blue-500/5">
+      <Card>
         <CardContent className="pt-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-3">
-              <Camera size={24} className="text-blue-500" />
+              <div className="w-9 h-9 rounded-full bg-white/5 border border-white/10 flex items-center justify-center flex-shrink-0">
+                <Camera size={18} />
+              </div>
               <div>
-                <h3 className="font-display font-semibold">
-                  PPE Detection Status
+                <h3 className="font-display font-semibold text-sm">
+                  PPE detection status
                 </h3>
-                <p className="text-xs text-steel">
-                  {monitoringActive 
-                    ? '✅ Cameras actively monitoring for PPE compliance'
-                    : '⏸️ Monitoring paused - Use Device Camera for secure monitoring'}
+                <p className="text-xs text-steel mt-0.5">
+                  {monitoringActive
+                    ? 'Cameras actively monitoring for PPE compliance'
+                    : 'Monitoring paused — use a device camera for secure monitoring'}
                 </p>
-                <p className="text-xs text-yellow-500 mt-1">
-                  ⚠️ IP cameras must use HTTPS URLs for Vercel deployment
+                <p className="text-xs text-hazard mt-1">
+                  IP cameras must use HTTPS URLs for Vercel deployment
                 </p>
               </div>
             </div>
             <div className="flex gap-2">
               {!monitoringActive ? (
-                <Button 
+                <Button
                   onClick={startCameraMonitoring}
                   disabled={startingMonitoring || monitoringStations.length === 0}
-                  className="bg-blue-500 hover:bg-blue-600"
                 >
-                  {startingMonitoring ? 'Starting...' : '▶️ Start Monitoring'}
+                  <Play size={14} />
+                  {startingMonitoring ? 'Starting…' : 'Start monitoring'}
                 </Button>
               ) : (
-                <Button 
+                <Button
                   onClick={stopCameraMonitoring}
                   variant="outline"
-                  className="border-red-500 text-red-500"
+                  className="text-corrosive border-corrosive/40 hover:border-corrosive"
                 >
-                  ⏸️ Stop Monitoring
+                  <Pause size={14} />
+                  Stop monitoring
                 </Button>
               )}
-              <Button 
+              <Button
                 onClick={() => { loadMonitoringData(); checkMonitoringStatus(); }}
                 variant="outline"
                 size="sm"
               >
-                🔄 Refresh
+                <RefreshCw size={14} />
+                Refresh
               </Button>
             </div>
           </div>
           {monitoringStations.length === 0 && (
-            <div className="mt-3 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded text-sm">
-              ⚠️ No camera stations configured. Add cameras in the "Camera Setup" tab first.
+            <div className="mt-3 p-3 bg-hazard/10 border border-hazard/20 rounded text-sm flex items-start gap-2">
+              <AlertTriangle size={14} className="text-hazard flex-shrink-0 mt-0.5" />
+              No camera stations configured. Add cameras in the "Camera Setup" tab first.
             </div>
           )}
         </CardContent>
@@ -460,21 +465,21 @@ export default function AdminLiveMonitoring() {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardContent className="pt-5 text-center">
-            <Users size={24} className="mx-auto mb-2 text-hazard" />
+            <Users size={20} className="mx-auto mb-2 text-hazard" />
             <p className="text-2xl font-display font-bold">{activeWorkers.length}</p>
-            <p className="text-xs text-steel">Active Workers</p>
+            <p className="text-xs text-steel">Active workers</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-5 text-center">
-            <Camera size={24} className="mx-auto mb-2 text-blue-500" />
+            <Camera size={20} className="mx-auto mb-2 text-steel" />
             <p className="text-2xl font-display font-bold">{monitoringStations.length}</p>
-            <p className="text-xs text-steel">Camera Stations</p>
+            <p className="text-xs text-steel">Camera stations</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-5 text-center">
-            <CheckCircle2 size={24} className="mx-auto mb-2 text-safe" />
+            <CheckCircle2 size={20} className="mx-auto mb-2 text-safe" />
             <p className="text-2xl font-display font-bold">
               {Object.values(complianceData).filter(c => c.compliance_status === 'compliant').length}
             </p>
@@ -483,7 +488,7 @@ export default function AdminLiveMonitoring() {
         </Card>
         <Card>
           <CardContent className="pt-5 text-center">
-            <AlertTriangle size={24} className="mx-auto mb-2 text-corrosive" />
+            <AlertTriangle size={20} className="mx-auto mb-2 text-corrosive" />
             <p className="text-2xl font-display font-bold">
               {Object.values(complianceData).filter(c => c.compliance_status === 'violation').length}
             </p>
@@ -497,10 +502,10 @@ export default function AdminLiveMonitoring() {
         {/* Active Workers */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users size={20} />
-              Active Workers
-              <Badge variant="muted" className="ml-auto">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Users size={18} />
+              Active workers
+              <Badge variant="muted" className="ml-auto font-normal">
                 {activeWorkers.length} checked in
               </Badge>
             </CardTitle>
@@ -508,25 +513,25 @@ export default function AdminLiveMonitoring() {
           <CardContent>
             {activeWorkers.length === 0 ? (
               <div className="text-center py-8 text-steel">
-                <Users size={32} className="mx-auto mb-3 opacity-50" />
-                <p>No workers currently checked in</p>
-                <p className="text-xs mt-1">Workers will appear here when they scan QR codes and check into zones</p>
-                <Button 
-                  onClick={loadMonitoringData} 
-                  variant="outline" 
-                  size="sm" 
+                <Users size={28} className="mx-auto mb-3 opacity-50" />
+                <p className="text-sm">No workers currently checked in</p>
+                <p className="text-xs mt-1">Workers appear here after scanning a QR code and checking into a zone</p>
+                <Button
+                  onClick={loadMonitoringData}
+                  variant="outline"
+                  size="sm"
                   className="mt-3"
                 >
-                  Refresh Worker List
+                  Refresh worker list
                 </Button>
-                
+
                 {/* Debug Info */}
-                <div className="mt-4 p-3 bg-blue-500/10 border border-blue-500/20 rounded text-xs text-left">
-                  <p className="font-semibold mb-2">🔍 Troubleshooting:</p>
-                  <p>• Make sure workers have scanned QR codes</p>
-                  <p>• Check browser console (F12) for errors</p>
-                  <p>• Verify database has worker_zone_map entries</p>
-                  <p>• Try clicking Refresh button above</p>
+                <div className="mt-4 p-3 bg-white/5 border border-white/10 rounded text-xs text-left">
+                  <p className="font-semibold mb-2">Troubleshooting</p>
+                  <p>— Make sure workers have scanned QR codes</p>
+                  <p>— Check browser console (F12) for errors</p>
+                  <p>— Verify database has worker_zone_map entries</p>
+                  <p>— Try clicking Refresh above</p>
                 </div>
               </div>
             ) : (
@@ -534,13 +539,13 @@ export default function AdminLiveMonitoring() {
                 {activeWorkers.map((worker) => {
                   const compliance = getComplianceStatus(worker.worker_id);
                   const station = getStationForZone(worker.zone_id);
-                  
+
                   return (
                     <div
                       key={worker.worker_id}
                       className={`p-3 border rounded-lg cursor-pointer transition-colors ${
-                        selectedWorker === worker.worker_id 
-                          ? "border-hazard bg-hazard/10" 
+                        selectedWorker === worker.worker_id
+                          ? "border-hazard bg-hazard/10"
                           : "border-white/10 hover:border-white/20"
                       }`}
                       onClick={() => setSelectedWorker(
@@ -548,41 +553,41 @@ export default function AdminLiveMonitoring() {
                       )}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <h3 className="font-display font-semibold">
+                        <h3 className="font-display font-semibold text-sm">
                           {worker.worker_name}
                         </h3>
-                        <Badge 
-                          variant={compliance.status === "Compliant" ? "safe" : 
+                        <Badge
+                          variant={compliance.status === "Compliant" ? "safe" :
                                   compliance.status === "Violation" ? "danger" : "muted"}
                         >
                           {compliance.status}
                         </Badge>
                       </div>
-                      
-                      <div className="flex items-center gap-2 text-sm text-steel mb-1">
-                        <MapPin size={14} />
+
+                      <div className="flex items-center gap-1.5 text-xs text-steel mb-1">
+                        <MapPin size={12} />
                         {worker.zone_name}
                       </div>
-                      
+
                       <div className="flex items-center justify-between text-xs text-steel">
                         <div className="flex items-center gap-1">
-                          <Clock size={12} />
-                          {worker.checked_in_at 
+                          <Clock size={11} />
+                          {worker.checked_in_at
                             ? new Date(worker.checked_in_at).toLocaleTimeString()
                             : "Just now"
                           }
                         </div>
-                        
+
                         <div className="flex items-center gap-1">
                           {station?.status === "active" ? (
                             <>
-                              <Eye size={12} className="text-blue-500" />
-                              <span className="text-blue-500">Monitored</span>
+                              <Eye size={11} className="text-steel" />
+                              <span>Monitored</span>
                             </>
                           ) : (
                             <>
-                              <Camera size={12} />
-                              <span>No Camera</span>
+                              <Camera size={11} />
+                              <span>No camera</span>
                             </>
                           )}
                         </div>
@@ -598,17 +603,17 @@ export default function AdminLiveMonitoring() {
         {/* Alert System */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Send size={20} />
-              Send Safety Alert
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Send size={18} />
+              Send safety alert
             </CardTitle>
           </CardHeader>
           <CardContent>
             {selectedWorker ? (
               <div className="space-y-4">
                 <div>
-                  <p className="text-sm font-medium mb-2">
-                    Selected Worker: {activeWorkers.find(w => w.worker_id === selectedWorker)?.worker_name}
+                  <p className="text-sm font-medium mb-1">
+                    {activeWorkers.find(w => w.worker_id === selectedWorker)?.worker_name}
                   </p>
                   <p className="text-xs text-steel">
                     Zone: {activeWorkers.find(w => w.worker_id === selectedWorker)?.zone_name}
@@ -616,10 +621,10 @@ export default function AdminLiveMonitoring() {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium mb-2">Alert Type</label>
+                  <label className="block text-sm font-medium mb-2">Alert type</label>
                   <div className="flex gap-2">
                     {[
-                      { type: "info", label: "Info", color: "bg-blue-500/20 text-blue-500" },
+                      { type: "info", label: "Info", color: "bg-blue-500/20 text-blue-400" },
                       { type: "warning", label: "Warning", color: "bg-hazard/20 text-hazard" },
                       { type: "danger", label: "Danger", color: "bg-corrosive/20 text-corrosive" }
                     ].map(({ type, label, color }) => (
@@ -641,21 +646,21 @@ export default function AdminLiveMonitoring() {
                   <textarea
                     value={alertMessage}
                     onChange={(e) => setAlertMessage(e.target.value)}
-                    placeholder="Enter alert message..."
-                    className="w-full p-3 rounded border border-white/20 bg-white/5 text-sm min-h-20"
+                    placeholder="Enter alert message…"
+                    className="w-full p-3 rounded-md border border-white/20 bg-white/5 text-sm min-h-20"
                     rows={3}
                   />
                 </div>
 
                 <div className="flex gap-2">
-                  <Button 
+                  <Button
                     onClick={sendAlert}
                     disabled={!alertMessage.trim() || sendingAlert}
                     className="flex-1"
                   >
-                    {sendingAlert ? "Sending..." : "Send Alert"}
+                    {sendingAlert ? "Sending…" : "Send alert"}
                   </Button>
-                  <Button 
+                  <Button
                     onClick={() => setSelectedWorker(null)}
                     variant="outline"
                   >
@@ -665,8 +670,8 @@ export default function AdminLiveMonitoring() {
               </div>
             ) : (
               <div className="text-center py-8 text-steel">
-                <Send size={32} className="mx-auto mb-3 opacity-50" />
-                <p>Select a worker above to send an alert</p>
+                <Send size={28} className="mx-auto mb-3 opacity-50" />
+                <p className="text-sm">Select a worker to send an alert</p>
               </div>
             )}
           </CardContent>
@@ -676,12 +681,12 @@ export default function AdminLiveMonitoring() {
       {/* Camera Monitoring Stations */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Camera size={20} />
-            Live PPE Monitoring Stations
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Camera size={18} />
+            Live PPE monitoring stations
             {monitoringActive && (
-              <Badge variant="safe" className="ml-auto">
-                🔴 ACTIVE
+              <Badge variant="danger" className="ml-auto">
+                Active
               </Badge>
             )}
           </CardTitle>
@@ -689,9 +694,9 @@ export default function AdminLiveMonitoring() {
         <CardContent>
           {monitoringStations.length === 0 ? (
             <div className="text-center py-8 text-steel">
-              <Camera size={32} className="mx-auto mb-3 opacity-50" />
-              <p>No monitoring stations configured</p>
-              <p className="text-sm mt-1">Set up cameras in the "Camera Setup" tab</p>
+              <Camera size={28} className="mx-auto mb-3 opacity-50" />
+              <p className="text-sm">No monitoring stations configured</p>
+              <p className="text-xs mt-1">Set up cameras in the "Camera Setup" tab</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -700,24 +705,24 @@ export default function AdminLiveMonitoring() {
                 // Get zone's required PPE from zones state
                 const zone = zones.find(z => z.id === station.zone_id);
                 const requiredPPE: string[] = zone?.required_ppe || [];
-                
-                console.log(`📋 Station ${station.station_name} - Zone ${zone?.name}: Required PPE =`, requiredPPE);
-                
+
+                console.log(`Station ${station.station_name} - Zone ${zone?.name}: Required PPE =`, requiredPPE);
+
                 return (
                   <div key={station.id}>
                     <div className="mb-2 flex items-center justify-between">
-                      <h3 className="font-display font-semibold">{station.station_name}</h3>
-                      <Badge 
+                      <h3 className="font-display font-semibold text-sm">{station.station_name}</h3>
+                      <Badge
                         variant={station.status === "active" && monitoringActive ? "safe" : "muted"}
                       >
                         {station.status === "active" && monitoringActive ? "Monitoring" : station.status}
                       </Badge>
                     </div>
-                    
+
                     {station.status === "active" && monitoringActive ? (
                       // Check camera type and render appropriate component
                       (() => {
-                        console.log(`🎬 Rendering station ${station.station_name}:`, {
+                        console.log(`Rendering station ${station.station_name}:`, {
                           camera_type: station.camera_type,
                           camera_device_id: station.camera_device_id,
                           camera_url: station.camera_url,
@@ -725,7 +730,7 @@ export default function AdminLiveMonitoring() {
                         });
 
                         if (station.camera_type === "device" && station.camera_device_id) {
-                          console.log(`📱 Rendering DeviceCameraStream for ${station.station_name}`);
+                          console.log(`Rendering DeviceCameraStream for ${station.station_name}`);
                           return (
                             <DeviceCameraStream
                               stationId={station.id}
@@ -736,7 +741,7 @@ export default function AdminLiveMonitoring() {
                             />
                           );
                         } else if (station.camera_url) {
-                          console.log(`🌐 Rendering CameraPPEOverlay for ${station.station_name}`);
+                          console.log(`Rendering CameraPPEOverlay for ${station.station_name}`);
                           return (
                             <CameraPPEOverlay
                               stationId={station.id}
@@ -746,11 +751,11 @@ export default function AdminLiveMonitoring() {
                             />
                           );
                         } else {
-                          console.warn(`⚠️ No camera configured for ${station.station_name}`);
+                          console.warn(`No camera configured for ${station.station_name}`);
                           return (
                             <div className="aspect-video bg-black rounded-lg flex items-center justify-center text-steel">
                               <div className="text-center text-sm">
-                                <Camera size={24} className="mx-auto mb-2 opacity-50" />
+                                <Camera size={22} className="mx-auto mb-2 opacity-50" />
                                 <p>No camera configured</p>
                               </div>
                             </div>
@@ -761,27 +766,27 @@ export default function AdminLiveMonitoring() {
                       <div className="aspect-video bg-black rounded-lg flex items-center justify-center text-steel">
                         {!(station.camera_url || station.camera_device_id) ? (
                           <div className="text-center text-sm">
-                            <Camera size={24} className="mx-auto mb-2 opacity-50" />
+                            <Camera size={22} className="mx-auto mb-2 opacity-50" />
                             <p>No camera configured</p>
                           </div>
                         ) : !monitoringActive ? (
                           <div className="text-center text-sm">
-                            <Shield size={24} className="mx-auto mb-2 opacity-50" />
-                            <p>Monitoring Paused</p>
-                            <p className="text-xs mt-1">Click "Start Monitoring" to begin</p>
+                            <Shield size={22} className="mx-auto mb-2 opacity-50" />
+                            <p>Monitoring paused</p>
+                            <p className="text-xs mt-1">Click "Start monitoring" to begin</p>
                           </div>
                         ) : (
                           <div className="text-center text-sm">
-                            <Camera size={24} className="mx-auto mb-2 opacity-50" />
-                            <p>Camera Offline</p>
+                            <Camera size={22} className="mx-auto mb-2 opacity-50" />
+                            <p>Camera offline</p>
                           </div>
                         )}
                       </div>
                     )}
-                    
+
                     <p className="text-xs text-steel mt-2">
                       Zone: {zoneData?.zone_name || "Unknown"}
-                      {zoneData && ` • ${activeWorkers.filter(w => w.zone_id === station.zone_id).length} worker(s) in zone`}
+                      {zoneData && ` — ${activeWorkers.filter(w => w.zone_id === station.zone_id).length} worker(s) in zone`}
                     </p>
                   </div>
                 );

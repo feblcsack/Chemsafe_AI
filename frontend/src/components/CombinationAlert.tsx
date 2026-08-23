@@ -2,7 +2,7 @@
 
 import { motion, AnimatePresence } from 'framer-motion';
 import { CombinationAlert as CombinationAlertType } from '@/types/hazmon';
-import { AlertTriangle, Shield, X } from 'lucide-react';
+import { AlertTriangle, ShieldCheck, X, Flame } from 'lucide-react';
 
 interface CombinationAlertProps {
   combination: CombinationAlertType;
@@ -10,36 +10,31 @@ interface CombinationAlertProps {
   onViewProcedure: () => void;
 }
 
+const severityConfig = {
+  warning: {
+    label: 'Caution',
+    accent: '#B8791E',
+    icon: AlertTriangle,
+  },
+  danger: {
+    label: 'Dangerous',
+    accent: '#B8481E',
+    icon: AlertTriangle,
+  },
+  critical: {
+    label: 'Extremely dangerous',
+    accent: '#8C2A10',
+    icon: Flame,
+  },
+};
+
 export default function CombinationAlert({
   combination,
   onClose,
   onViewProcedure,
 }: CombinationAlertProps) {
-  const severityConfig = {
-    warning: {
-      bg: 'from-yellow-900/90 to-yellow-800/90',
-      border: 'border-yellow-500',
-      icon: '⚠️',
-      text: 'text-yellow-400',
-      label: 'Caution',
-    },
-    danger: {
-      bg: 'from-orange-900/90 to-red-800/90',
-      border: 'border-orange-500',
-      icon: '🚨',
-      text: 'text-orange-400',
-      label: 'Dangerous',
-    },
-    critical: {
-      bg: 'from-corrosive/40 to-red-900/90',
-      border: 'border-corrosive',
-      icon: '🔥',
-      text: 'text-corrosive',
-      label: 'Extremely Dangerous',
-    },
-  };
-
   const config = severityConfig[combination.severity];
+  const SeverityIcon = config.icon;
 
   return (
     <AnimatePresence>
@@ -47,127 +42,97 @@ export default function CombinationAlert({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        className="fixed inset-0 bg-[#1C1A16]/85 backdrop-blur-sm z-50 flex items-center justify-center p-4"
         onClick={onClose}
       >
+        <style jsx global>{`
+          @import url("https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Space+Grotesk:wght@500;600;700&display=swap");
+          .font-display { font-family: "Space Grotesk", sans-serif; }
+          .font-hand { font-family: "Kalam", cursive; }
+        `}</style>
+
         <motion.div
-          initial={{ scale: 0.8, opacity: 0, y: 50 }}
+          initial={{ scale: 0.92, opacity: 0, y: 30 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.8, opacity: 0 }}
-          transition={{ type: 'spring', damping: 20 }}
+          exit={{ scale: 0.94, opacity: 0 }}
+          transition={{ type: 'spring', damping: 22 }}
           className="relative max-w-md w-full"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Pulsing Warning Effect */}
-          <motion.div
-            animate={{
-              scale: [1, 1.1, 1],
-              opacity: [0.5, 0.8, 0.5],
-            }}
-            transition={{ duration: 2, repeat: Infinity }}
-            className={`absolute inset-0 bg-gradient-to-br ${config.bg} rounded-2xl blur-xl`}
-          />
-
-          {/* Main Card */}
           <div
-            className={`
-              relative bg-gradient-to-br ${config.bg} backdrop-blur-xl
-              rounded-2xl overflow-hidden
-              border-4 ${config.border}
-              shadow-2xl
-            `}
+            className="relative bg-[#F7F4EC] rounded-sm overflow-hidden border-4"
+            style={{ borderColor: config.accent }}
           >
-            {/* Close Button */}
             <button
               onClick={onClose}
-              className="absolute top-4 right-4 z-10 bg-black/50 hover:bg-black/70 rounded-full p-2 transition-colors"
+              className="absolute top-4 right-4 z-10 bg-[#1C1A16]/10 hover:bg-[#1C1A16]/20 rounded-full p-2 transition-colors"
             >
-              <X className="w-5 h-5 text-white" />
+              <X className="w-5 h-5 text-[#1C1A16]" />
             </button>
 
-            {/* Header */}
-            <div className="relative p-6 text-center border-b border-white/10">
-              <motion.div
-                animate={{ rotate: [0, -10, 10, -10, 0] }}
-                transition={{ duration: 0.5, repeat: Infinity, repeatDelay: 2 }}
-                className="text-5xl mb-3"
+            {/* stamp header */}
+            <div className="relative p-6 text-center border-b-2 border-dashed" style={{ borderColor: `${config.accent}55` }}>
+              <div
+                className="inline-flex items-center justify-center w-14 h-14 rounded-full border-2 mb-3"
+                style={{ borderColor: config.accent, color: config.accent }}
               >
-                {config.icon}
-              </motion.div>
-              <h3 className="font-display text-white text-2xl font-bold mb-1">
-                ⚠ Risky Combination Detected
+                <SeverityIcon size={26} />
+              </div>
+              <h3 className="font-display text-[#1C1A16] text-xl font-bold mb-1">
+                Risky combination detected
               </h3>
-              <p className={`${config.text} text-sm font-semibold uppercase tracking-wider`}>
+              <p
+                className="text-sm font-bold uppercase tracking-wider font-hand"
+                style={{ color: config.accent }}
+              >
                 {config.label}
               </p>
             </div>
 
-            {/* Hazmon Combination Display */}
             <div className="p-6 space-y-4">
-              {/* Two Hazmons */}
+              {/* Two hazmons */}
               <div className="flex items-center justify-center gap-4">
-                {/* Hazmon 1 */}
                 <div className="flex flex-col items-center">
-                  <div
-                    className="w-20 h-20 rounded-xl flex items-center justify-center text-4xl shadow-lg"
-                    style={{
-                      background: `linear-gradient(135deg, ${combination.hazmon1.primaryColor}40, ${combination.hazmon1.secondaryColor}60)`,
-                    }}
-                  >
+                  <div className="w-16 h-16 rounded-sm border-2 border-dashed border-[#1C1A16]/30 flex items-center justify-center text-2xl bg-[#FBF9F3]">
                     {combination.hazmon1.iconEmoji}
                   </div>
-                  <p className="text-white text-xs font-bold mt-2">
+                  <p className="text-[#1C1A16] text-xs font-bold mt-2 text-center max-w-[80px]">
                     {combination.hazmon1.name}
                   </p>
                 </div>
 
-                {/* Plus Sign */}
-                <motion.div
-                  animate={{ scale: [1, 1.2, 1] }}
-                  transition={{ duration: 1, repeat: Infinity }}
-                  className="text-white text-3xl font-bold"
-                >
-                  +
-                </motion.div>
+                <span className="font-hand text-2xl text-[#1C1A16]/50">+</span>
 
-                {/* Hazmon 2 */}
                 <div className="flex flex-col items-center">
-                  <div
-                    className="w-20 h-20 rounded-xl flex items-center justify-center text-4xl shadow-lg"
-                    style={{
-                      background: `linear-gradient(135deg, ${combination.hazmon2.primaryColor}40, ${combination.hazmon2.secondaryColor}60)`,
-                    }}
-                  >
+                  <div className="w-16 h-16 rounded-sm border-2 border-dashed border-[#1C1A16]/30 flex items-center justify-center text-2xl bg-[#FBF9F3]">
                     {combination.hazmon2.iconEmoji}
                   </div>
-                  <p className="text-white text-xs font-bold mt-2">
+                  <p className="text-[#1C1A16] text-xs font-bold mt-2 text-center max-w-[80px]">
                     {combination.hazmon2.name}
                   </p>
                 </div>
               </div>
 
-              {/* Warning Message */}
-              <div className="bg-black/30 rounded-xl p-4 border border-white/10">
+              {/* Warning message */}
+              <div className="rounded-sm p-4 border" style={{ borderColor: `${config.accent}40`, backgroundColor: `${config.accent}0D` }}>
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className={`w-5 h-5 ${config.text} flex-shrink-0 mt-0.5`} />
+                  <AlertTriangle size={18} style={{ color: config.accent }} className="flex-shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-white font-semibold text-sm mb-1">Hazard:</p>
-                    <p className="text-gray-300 text-sm leading-relaxed">
+                    <p className="text-[#1C1A16] font-semibold text-sm mb-1">Hazard</p>
+                    <p className="text-[#5B5548] text-sm leading-relaxed">
                       {combination.warningMessage}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Safe Procedure Preview */}
-              <div className="bg-green-900/20 border border-green-500/30 rounded-xl p-4">
+              {/* Safe procedure preview */}
+              <div className="bg-[#3D6B4F]/8 border border-[#3D6B4F]/30 rounded-sm p-4">
                 <div className="flex items-start gap-3">
-                  <Shield className="w-5 h-5 text-green-400 flex-shrink-0 mt-0.5" />
+                  <ShieldCheck size={18} className="text-[#3D6B4F] flex-shrink-0 mt-0.5" />
                   <div>
-                    <p className="text-green-400 font-semibold text-sm mb-1">
-                      Safe Procedure:
-                    </p>
-                    <p className="text-gray-300 text-sm leading-relaxed line-clamp-3">
+                    <p className="text-[#3D6B4F] font-semibold text-sm mb-1">Safe procedure</p>
+                    <p className="text-[#5B5548] text-sm leading-relaxed line-clamp-3">
                       {combination.safeProcedure}
                     </p>
                   </div>
@@ -175,18 +140,18 @@ export default function CombinationAlert({
               </div>
             </div>
 
-            {/* Action Buttons */}
+            {/* Actions */}
             <div className="p-6 pt-0 space-y-2">
               <button
                 onClick={onViewProcedure}
-                className="w-full bg-white hover:bg-gray-100 text-gray-900 font-bold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
+                className="w-full bg-[#1C1A16] hover:bg-[#3A362E] text-[#F7F4EC] font-display font-semibold py-3 rounded-md transition-colors flex items-center justify-center gap-2"
               >
-                <Shield className="w-5 h-5" />
-                View Full Procedure
+                <ShieldCheck className="w-4 h-4" />
+                View full procedure
               </button>
               <button
                 onClick={onClose}
-                className="w-full bg-gray-800 hover:bg-gray-700 text-white font-semibold py-3 rounded-xl transition-colors"
+                className="w-full border border-[#1C1A16]/25 hover:border-[#1C1A16]/60 text-[#1C1A16] font-medium py-3 rounded-md transition-colors"
               >
                 Understood
               </button>

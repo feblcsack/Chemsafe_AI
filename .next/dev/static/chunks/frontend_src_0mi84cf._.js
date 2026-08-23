@@ -5226,7 +5226,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '🔥',
         dexNumber: 1,
         typeLabel: 'Fire',
-        artworkPath: '/hazmon/ignivore.png'
+        artworkPath: '/hazmon/ignivore.jpeg'
     },
     'oxidizing': {
         id: 'oxidrax',
@@ -5241,7 +5241,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '⚡',
         dexNumber: 2,
         typeLabel: 'Plasma',
-        artworkPath: '/hazmon/oxidrax.png'
+        artworkPath: '/hazmon/oxidrax.jpeg'
     },
     'explosive': {
         id: 'detonyx',
@@ -5256,7 +5256,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '💥',
         dexNumber: 3,
         typeLabel: 'Blast',
-        artworkPath: '/hazmon/detonyx.png'
+        artworkPath: '/hazmon/detonyx.jpeg'
     },
     'corrosive': {
         id: 'corrolith',
@@ -5271,7 +5271,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '🧪',
         dexNumber: 4,
         typeLabel: 'Acid',
-        artworkPath: '/hazmon/corrolith.png'
+        artworkPath: '/hazmon/corrolith.jpeg'
     },
     'acute-toxic': {
         id: 'venomask',
@@ -5286,7 +5286,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '☠️',
         dexNumber: 5,
         typeLabel: 'Toxin',
-        artworkPath: '/hazmon/venomask.png'
+        artworkPath: '/hazmon/venomask.jpeg'
     },
     'health-hazard': {
         id: 'pulmonar',
@@ -5316,7 +5316,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '⚠️',
         dexNumber: 7,
         typeLabel: 'Sting',
-        artworkPath: '/hazmon/itchling.png'
+        artworkPath: '/hazmon/itchling.jpeg'
     },
     'environment': {
         id: 'aquabane',
@@ -5331,7 +5331,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '🐟',
         dexNumber: 8,
         typeLabel: 'Nature',
-        artworkPath: '/hazmon/aquabane.png'
+        artworkPath: '/hazmon/aquabane.jpeg'
     },
     'compressed-gas': {
         id: 'pressuron',
@@ -5346,7 +5346,7 @@ const HAZMON_DATABASE = {
         iconEmoji: '💨',
         dexNumber: 9,
         typeLabel: 'Pressure',
-        artworkPath: '/hazmon/pressuron.png'
+        artworkPath: '/hazmon/pressuron.jpeg'
     }
 };
 const HAZMON_TOTAL = Object.keys(HAZMON_DATABASE).length;

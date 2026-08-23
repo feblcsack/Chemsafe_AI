@@ -9,7 +9,8 @@ import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
 import type { Detection } from "@/lib/onnx/inference";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Loader2, Shield, ScanSearch, Settings } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Loader2, Shield, ScanSearch, Settings, CheckCircle2, Sparkles, FolderPlus } from "lucide-react";
 
 interface HazardInfo {
   class: string;
@@ -41,13 +42,13 @@ export default function AdminGHSScanner() {
   const [showConfirmation, setShowConfirmation] = useState(false);
 
   const PPE_OPTIONS = [
-    "helmet", "safety_goggles", "gloves", "safety_boots", 
+    "helmet", "safety_goggles", "gloves", "safety_boots",
     "high_vis_vest", "respirator", "face_shield", "ear_protection"
   ];
 
   async function handleScanResult(dets: Detection[], text: string, conf: number) {
     console.log("Scan result received:", { dets, text, conf });
-    
+
     setDetections(dets);
     setOcrText(text);
     setOcrConfidence(conf);
@@ -69,18 +70,18 @@ export default function AdminGHSScanner() {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/pubchem/lookup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          ghs_classes: dets.map((d) => d.class), 
-          product_name_text: text || null 
+        body: JSON.stringify({
+          ghs_classes: dets.map((d) => d.class),
+          product_name_text: text || null
         }),
       });
-      
+
       let hazardData = null;
       if (res.ok) {
         hazardData = await res.json();
         console.log("Hazard data received:", hazardData);
         setHazards(hazardData.hazards || []);
-        
+
         // Generate PPE recommendations based on hazards
         const ppeRecommendations = generatePPERecommendations(dets.map(d => d.class), hazardData.hazards || []);
         console.log("PPE recommendations generated:", ppeRecommendations);
@@ -135,7 +136,7 @@ export default function AdminGHSScanner() {
       console.log("Error fallback PPE recommendations:", ppeRecommendations);
       setRecommendedPPE(ppeRecommendations);
       setSelectedPPE(ppeRecommendations);
-      
+
       alert("Warning: Could not fetch detailed hazard information, but basic PPE recommendations have been generated based on detected symbols.");
     } finally {
       setLoading(false);
@@ -144,7 +145,7 @@ export default function AdminGHSScanner() {
 
   function generatePPERecommendations(ghsClasses: string[], hazardInfo: HazardInfo[]): string[] {
     const recommendations = new Set<string>();
-    
+
     // Base recommendations from GHS classes
     ghsClasses.forEach(cls => {
       switch (cls) {
@@ -188,7 +189,7 @@ export default function AdminGHSScanner() {
 
   async function createNewZone() {
     if (!zoneName.trim() || selectedPPE.length === 0) return;
-    
+
     setCreatingZone(true);
     try {
       const context = await resolveCurrentUserContext();
@@ -208,7 +209,7 @@ export default function AdminGHSScanner() {
       if (res.ok) {
         const data = await res.json();
         setZones(prev => [...prev, data.zone]);
-        
+
         // Reset form
         setZoneName("");
         setSelectedPPE([]);
@@ -217,7 +218,7 @@ export default function AdminGHSScanner() {
         setDetections(null);
         setHazards([]);
         setRecommendedPPE([]);
-        
+
         alert(`Zone "${zoneName}" created successfully!\n\nQR Code ID: ${data.qr_payload}\n\nYou can now print the QR code from the QR Codes tab.`);
       }
     } catch (error) {
@@ -243,18 +244,18 @@ export default function AdminGHSScanner() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ScanSearch size={20} />
-            Workplace Assessment Scanner
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ScanSearch size={18} />
+            Workplace assessment scanner
           </CardTitle>
         </CardHeader>
         <CardContent>
           <p className="text-steel text-sm mb-4">
-            Scan GHS pictograms on chemical products to assess workplace hazards and generate PPE requirements for new zones.
+            Scan GHS pictograms on chemical products to assess workplace hazards and generate PPE requirements for a new zone.
           </p>
           <Button onClick={() => setScanning(true)} className="w-full">
             <ScanSearch size={16} />
-            Start Workplace Assessment
+            Start assessment
           </Button>
         </CardContent>
       </Card>
@@ -265,23 +266,23 @@ export default function AdminGHSScanner() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Scanning Chemical Product</CardTitle>
+          <CardTitle className="text-base">Scanning chemical product</CardTitle>
         </CardHeader>
         <CardContent>
           <GHSScanner onResult={handleScanResult} />
           <div className="space-y-2 mt-4">
-            <Button 
+            <Button
               onClick={() => {
                 setScanning(false);
                 setLoading(false);
-              }} 
-              variant="outline" 
+              }}
+              variant="outline"
               className="w-full"
             >
-              Cancel Scan
+              Cancel scan
             </Button>
             <p className="text-xs text-steel text-center">
-              Point camera at GHS pictograms on chemical product labels
+              Point camera at GHS pictograms on the chemical product label
             </p>
           </div>
         </CardContent>
@@ -293,30 +294,30 @@ export default function AdminGHSScanner() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield size={20} />
-            Assessment Results
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Shield size={18} />
+            Assessment results
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <Button 
+          <Button
             onClick={() => {
               setScanning(false);
               setDetections(null);
               setHazards([]);
               setRecommendedPPE([]);
-            }} 
-            variant="outline" 
-            size="sm" 
+            }}
+            variant="outline"
+            size="sm"
             className="mb-4"
           >
-            Scan Another Product
+            Scan another product
           </Button>
 
           {loading ? (
-            <div className="flex items-center gap-2 text-steel">
+            <div className="flex items-center gap-2 text-steel text-sm">
               <Loader2 className="animate-spin" size={16} />
-              Analyzing hazards and generating PPE recommendations...
+              Analyzing hazards and generating PPE recommendations…
             </div>
           ) : (
             <>
@@ -329,97 +330,96 @@ export default function AdminGHSScanner() {
               />
 
               {recommendedPPE.length > 0 && (
-                <div className="mt-6 p-4 bg-safe/10 border-2 border-safe/30 rounded-lg">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Shield size={20} className="text-safe" />
-                    <h3 className="font-display font-bold text-safe">
-                      ✅ PPE Requirements Generated Successfully!
+                <div className="mt-6 border border-safe/30 rounded-lg overflow-hidden">
+                  <div className="flex items-center gap-2 px-4 py-3 bg-safe/10 border-b border-safe/20">
+                    <CheckCircle2 size={16} className="text-safe" />
+                    <h3 className="font-display font-semibold text-sm">
+                      PPE requirements generated
                     </h3>
                   </div>
-                  
-                  <div className="bg-white/5 p-3 rounded mb-4">
-                    <p className="text-sm font-medium mb-2">
-                      Based on the detected hazards, here are the recommended safety requirements:
-                    </p>
-                    <div className="text-xs text-steel">
-                      Detected: {detections?.map(d => d.class.replace("GHS_Symbol_", "Symbol ")).join(", ")}
+
+                  <div className="p-4 space-y-5">
+                    <div>
+                      <p className="text-xs text-steel mb-1">
+                        Based on the detected hazards:
+                      </p>
+                      <p className="text-xs text-steel font-mono">
+                        {detections?.map(d => d.class.replace("GHS_Symbol_", "Symbol ")).join(", ")}
+                      </p>
                     </div>
-                  </div>
 
-                  <h4 className="font-display font-semibold mb-3 text-hazard">
-                    Select Required PPE (Click to customize):
-                  </h4>
-                  <div className="grid grid-cols-2 gap-2 mb-4">
-                    {PPE_OPTIONS.map(ppe => (
-                      <label key={ppe} className={`flex items-center gap-2 cursor-pointer p-2 rounded transition-colors ${
-                        selectedPPE.includes(ppe) 
-                          ? "bg-safe/20 border border-safe/40" 
-                          : "bg-white/5 border border-white/10"
-                      }`}>
-                        <input
-                          type="checkbox"
-                          checked={selectedPPE.includes(ppe)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedPPE(prev => [...prev, ppe]);
-                            } else {
-                              setSelectedPPE(prev => prev.filter(p => p !== ppe));
-                            }
-                          }}
-                          className="rounded text-safe"
-                        />
-                        <span className="text-sm font-medium capitalize">
-                          {ppe.replace(/_/g, ' ')}
-                        </span>
-                        {recommendedPPE.includes(ppe) && (
-                          <span className="text-xs text-safe">✨ AI Recommended</span>
-                        )}
-                      </label>
-                    ))}
-                  </div>
+                    <div>
+                      <h4 className="font-display font-semibold text-sm mb-3">
+                        Required PPE
+                      </h4>
+                      <div className="grid grid-cols-2 gap-2">
+                        {PPE_OPTIONS.map(ppe => (
+                          <label key={ppe} className={`flex items-center gap-2 cursor-pointer p-2 rounded-md border transition-colors text-sm ${
+                            selectedPPE.includes(ppe)
+                              ? "bg-safe/10 border-safe/40"
+                              : "bg-white/5 border-white/10"
+                          }`}>
+                            <input
+                              type="checkbox"
+                              checked={selectedPPE.includes(ppe)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedPPE(prev => [...prev, ppe]);
+                                } else {
+                                  setSelectedPPE(prev => prev.filter(p => p !== ppe));
+                                }
+                              }}
+                              className="rounded text-safe"
+                            />
+                            <span className="font-medium capitalize">
+                              {ppe.replace(/_/g, ' ')}
+                            </span>
+                            {recommendedPPE.includes(ppe) && (
+                              <Sparkles size={11} className="text-safe ml-auto" />
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
 
-                  <div className="border-t border-safe/20 pt-4">
-                    <h4 className="font-display font-semibold mb-3 flex items-center gap-2">
-                      <Settings size={16} />
-                      Additional Safety Requirements (Optional)
-                    </h4>
-                    <textarea
-                      value={additionalRequirements}
-                      onChange={(e) => setAdditionalRequirements(e.target.value)}
-                      placeholder="Add any additional safety requirements, procedures, or notes for this zone..."
-                      className="w-full p-3 rounded border border-white/20 bg-white/5 text-sm min-h-20 resize-vertical"
-                      rows={3}
-                    />
-                    <p className="text-xs text-steel mt-1">
-                      Examples: "Training certification required", "Buddy system mandatory", "Emergency shower location: East wall"
-                    </p>
-                  </div>
+                    <div className="border-t border-white/10 pt-4">
+                      <h4 className="font-display font-semibold text-sm mb-3 flex items-center gap-2">
+                        <Settings size={14} />
+                        Additional requirements (optional)
+                      </h4>
+                      <textarea
+                        value={additionalRequirements}
+                        onChange={(e) => setAdditionalRequirements(e.target.value)}
+                        placeholder="Training certification required, buddy system mandatory, emergency shower location…"
+                        className="w-full p-3 rounded-md border border-white/20 bg-white/5 text-sm min-h-20 resize-vertical"
+                        rows={3}
+                      />
+                    </div>
 
-                  <div className="border-t border-safe/20 pt-4">
-                    <h4 className="font-display font-semibold mb-2 text-hazard">
-                      🏭 Create New Work Zone
-                    </h4>
-                    <p className="text-sm text-steel mb-3">
-                      Ready to create a monitored work zone with these PPE requirements?
-                    </p>
-                    <input
-                      type="text"
-                      placeholder="Enter zone name (e.g., Chemical Storage Area)"
-                      value={zoneName}
-                      onChange={(e) => setZoneName(e.target.value)}
-                      className="w-full p-3 rounded border border-hazard/30 bg-white/5 mb-3 font-medium"
-                    />
-                    <Button 
-                      onClick={handleCreateZone}
-                      disabled={!zoneName.trim() || selectedPPE.length === 0}
-                      className="w-full bg-safe hover:bg-safe/80 text-black font-bold"
-                      size="lg"
-                    >
-                      🚀 Create Zone & Generate QR Code
-                    </Button>
-                    <p className="text-xs text-steel mt-2 text-center">
-                      This will create the zone and generate a QR code for workers to scan
-                    </p>
+                    <div className="border-t border-white/10 pt-4">
+                      <h4 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
+                        <FolderPlus size={14} />
+                        Create work zone
+                      </h4>
+                      <p className="text-xs text-steel mb-3">
+                        Create a monitored work zone with these PPE requirements.
+                      </p>
+                      <input
+                        type="text"
+                        placeholder="Zone name (e.g. Chemical Storage Area)"
+                        value={zoneName}
+                        onChange={(e) => setZoneName(e.target.value)}
+                        className="w-full p-3 rounded-md border border-white/15 bg-white/5 mb-3 text-sm"
+                      />
+                      <Button
+                        onClick={handleCreateZone}
+                        disabled={!zoneName.trim() || selectedPPE.length === 0}
+                        className="w-full"
+                        size="lg"
+                      >
+                        Create zone & generate QR code
+                      </Button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -431,15 +431,15 @@ export default function AdminGHSScanner() {
       {zones.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Existing Zones</CardTitle>
+            <CardTitle className="text-base">Existing zones</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2">
               {zones.map(zone => (
                 <div key={zone.id} className="p-3 border border-white/10 rounded-lg">
-                  <p className="font-display font-semibold">{zone.name}</p>
-                  <p className="text-sm text-steel">
-                    PPE Required: {zone.required_ppe.join(", ") || "None"}
+                  <p className="font-display font-semibold text-sm">{zone.name}</p>
+                  <p className="text-xs text-steel mt-1">
+                    PPE: {zone.required_ppe.join(", ") || "None"}
                   </p>
                   <p className="text-xs text-steel">
                     Hazards: {zone.hazard_types.map(h => h.replace("GHS_Symbol_", "")).join(", ")}
@@ -450,7 +450,7 @@ export default function AdminGHSScanner() {
           </CardContent>
         </Card>
       )}
-      
+
       {/* Zone Confirmation Dialog */}
       {showConfirmation && detections && (
         <ZoneConfirmationDialog

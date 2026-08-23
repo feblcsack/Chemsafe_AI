@@ -3,7 +3,8 @@
 import { QRCodeSVG } from "qrcode.react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Download, Printer, Copy } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Download, Printer, Copy, Info } from "lucide-react";
 
 interface ZoneQRDisplayProps {
   zoneId: string;
@@ -13,7 +14,7 @@ interface ZoneQRDisplayProps {
 }
 
 export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTypes }: ZoneQRDisplayProps) {
-  
+
   function handleDownload() {
     const svg = document.getElementById(`qr-${zoneId}`);
     if (!svg || !(svg instanceof SVGElement)) return;
@@ -22,19 +23,19 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     const img = new Image();
-    
+
     img.onload = () => {
       canvas.width = img.width;
       canvas.height = img.height;
       ctx?.drawImage(img, 0, 0);
-      
+
       const pngFile = canvas.toDataURL("image/png");
       const downloadLink = document.createElement("a");
       downloadLink.download = `${zoneName}-qr-code.png`;
       downloadLink.href = pngFile;
       downloadLink.click();
     };
-    
+
     img.src = "data:image/svg+xml;base64," + btoa(svgData);
   }
 
@@ -46,7 +47,7 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
   function handlePrint() {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
-    
+
     printWindow.document.write(`
       <html>
         <head>
@@ -94,52 +95,55 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
         </body>
       </html>
     `);
-    
+
     printWindow.document.close();
     printWindow.print();
   }
 
   return (
     <Card className="max-w-md mx-auto">
-      <CardHeader>
-        <CardTitle className="text-center">{zoneName}</CardTitle>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">{zoneName}</CardTitle>
+        <p className="text-xs text-steel font-mono">{zoneId}</p>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex justify-center p-6 bg-white rounded-lg">
-          <QRCodeSVG 
+        <div className="flex justify-center p-6 bg-white rounded-md">
+          <QRCodeSVG
             id={`qr-${zoneId}`}
-            value={zoneId} 
+            value={zoneId}
             size={200}
             level="M"
             includeMargin={true}
             style={{ maxWidth: "100%", height: "auto" }}
           />
         </div>
-        
-        <div className="text-center space-y-2">
-          <p className="text-sm font-display font-semibold">Zone ID: {zoneId}</p>
-          
+
+        <div className="space-y-3">
           {requiredPpe.length > 0 && (
-            <div className="text-xs text-steel">
-              <p className="font-semibold mb-1">Required PPE:</p>
-              <div className="flex flex-wrap gap-1 justify-center">
+            <div>
+              <p className="text-xs font-semibold text-steel uppercase tracking-wide mb-1.5">
+                Required PPE
+              </p>
+              <div className="flex flex-wrap gap-1.5">
                 {requiredPpe.map(ppe => (
-                  <span key={ppe} className="px-2 py-1 bg-hazard/10 rounded text-hazard">
+                  <Badge key={ppe} variant="safe" className="text-xs font-normal capitalize">
                     {ppe.replace(/_/g, ' ')}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             </div>
           )}
-          
+
           {hazardTypes.length > 0 && (
-            <div className="text-xs text-steel">
-              <p className="font-semibold mb-1">Detected Hazards:</p>
-              <div className="flex flex-wrap gap-1 justify-center">
+            <div>
+              <p className="text-xs font-semibold text-steel uppercase tracking-wide mb-1.5">
+                Detected hazards
+              </p>
+              <div className="flex flex-wrap gap-1.5">
                 {hazardTypes.map(hazard => (
-                  <span key={hazard} className="px-2 py-1 bg-corrosive/10 rounded text-corrosive">
+                  <Badge key={hazard} variant="danger" className="text-xs font-normal">
                     {hazard.replace("GHS_Symbol_", "")}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             </div>
@@ -161,9 +165,9 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
           </Button>
         </div>
 
-        <div className="text-xs text-steel text-center p-3 bg-ink/50 rounded">
-          <p className="font-semibold mb-1">Instructions:</p>
-          <p>Print and post this QR code at the work location. Workers scan it with the ChemSafe app to check in and start PPE monitoring.</p>
+        <div className="flex items-start gap-2 text-xs text-steel p-3 bg-white/5 rounded-md border border-white/10">
+          <Info size={14} className="flex-shrink-0 mt-0.5" />
+          <p>Print and post this QR code at the work location. Workers scan it to check in and start PPE monitoring.</p>
         </div>
       </CardContent>
     </Card>
