@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-import Link from "next/link";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -39,7 +38,8 @@ export default function SignupPage() {
       return;
     }
 
-    // NOTE: for the admin role, this creates a brand-new organization
+    // NOTE: for the admin role, this creates a brand-new organization —
+    // simplified for the MVP; a "join an existing org" flow can be added later.
     let orgId: string | null = null;
     if (role === "admin") {
       const { data: org } = await supabase
@@ -69,6 +69,7 @@ export default function SignupPage() {
       return;
     }
 
+    // Verify the profile was created correctly before redirecting
     const { data: verifyProfile } = await supabase
       .from("profiles")
       .select("role")
@@ -81,26 +82,20 @@ export default function SignupPage() {
 
   return (
     <main className="min-h-screen flex items-center justify-center px-6">
-      <Card className="w-full max-w-sm border-dashed border-ink/30 bg-paper/50 backdrop-blur-sm shadow-none rounded-md">
-        <CardHeader className="pb-4">
-          <CardTitle className="text-2xl font-display font-bold text-ink">Create an account</CardTitle>
-          <CardDescription className="text-ink/60 font-mono text-xs uppercase tracking-wider mt-1">
-            new personnel registration
-          </CardDescription>
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle className="text-xl">Create an account</CardTitle>
+          <CardDescription>Join as a worker or set up your organization.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSignup} className="space-y-4">
-            
-            {/* Role Switcher */}
-            <div className="flex gap-1 p-1 rounded-md bg-ink/5 border border-dashed border-ink/20">
+          <form onSubmit={handleSignup} className="space-y-3">
+            <div className="flex gap-2 p-1 rounded-lg bg-white/[0.03] border border-white/10">
               <button
                 type="button"
                 onClick={() => setRole("worker")}
                 className={cn(
-                  "flex-1 py-2 rounded-md font-mono text-xs uppercase tracking-wider font-bold transition-all",
-                  role === "worker" 
-                    ? "bg-hazard text-ink border border-ink/10 shadow-sm" 
-                    : "text-ink/60 hover:text-ink hover:bg-ink/10 border border-transparent"
+                  "flex-1 py-2 rounded-md font-display text-sm font-semibold transition-colors",
+                  role === "worker" ? "bg-hazard text-ink" : "text-steel hover:text-paper"
                 )}
               >
                 Worker
@@ -109,56 +104,42 @@ export default function SignupPage() {
                 type="button"
                 onClick={() => setRole("admin")}
                 className={cn(
-                  "flex-1 py-2 rounded-md font-mono text-xs uppercase tracking-wider font-bold transition-all",
-                  role === "admin" 
-                    ? "bg-hazard text-ink border border-ink/10 shadow-sm" 
-                    : "text-ink/60 hover:text-ink hover:bg-ink/10 border border-transparent"
+                  "flex-1 py-2 rounded-md font-display text-sm font-semibold transition-colors",
+                  role === "admin" ? "bg-hazard text-ink" : "text-steel hover:text-paper"
                 )}
               >
                 Admin
               </button>
             </div>
 
-            <div className="space-y-3 pt-2">
-              <Input
-                type="text"
-                placeholder="Full name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                className="bg-transparent border-dashed border-ink/30 text-ink placeholder:text-ink/40 focus-visible:ring-0 focus-visible:border-hazard rounded-md shadow-none"
-              />
-              <Input
-                type="email"
-                placeholder="Email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="bg-transparent border-dashed border-ink/30 text-ink placeholder:text-ink/40 focus-visible:ring-0 focus-visible:border-hazard rounded-md shadow-none"
-              />
-              <Input
-                type="password"
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={6}
-                className="bg-transparent border-dashed border-ink/30 text-ink placeholder:text-ink/40 focus-visible:ring-0 focus-visible:border-hazard rounded-md shadow-none"
-              />
-            </div>
+            <Input
+              type="text"
+              placeholder="Full name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+            <Input
+              type="email"
+              placeholder="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+            <Input
+              type="password"
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={6}
+            />
 
-            {error && <p className="text-red-600 font-mono text-xs bg-red-50 p-2 rounded-sm border border-dashed border-red-200">{error}</p>}
+            {error && <p className="text-corrosive text-sm">{error}</p>}
 
-            <Button type="submit" disabled={loading} className="w-full bg-hazard text-ink hover:bg-hazard/80 font-bold shadow-none rounded-md border border-ink/10 transition-colors mt-2">
+            <Button type="submit" disabled={loading} className="w-full">
               {loading ? <Loader2 className="animate-spin" size={16} /> : "Create account"}
             </Button>
-            
-            <p className="text-center text-sm text-ink/60 pt-2 font-mono">
-              Already a member?{" "}
-              <Link href="/login" className="text-ink font-bold hover:bg-hazard/20 px-1 rounded-sm transition-colors border-b border-dashed border-ink/30 hover:border-hazard">
-                Log in
-              </Link>
-            </p>
           </form>
         </CardContent>
       </Card>
