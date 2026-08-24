@@ -68,6 +68,7 @@ export default function DeviceCameraStream({
   const inFlightRef = useRef(false); // skip frame if previous request still pending
   const detectionRef = useRef<PPEDetection | null>(null); // stable ref for rAF closure
   const smoothedBoxesRef = useRef<Map<string, SmoothedBox>>(new Map());
+  const sentFrameSizeRef = useRef({ w: 1, h: 1 }); // actual size of the frame sent to /detect-frame
 
   // Keep ref in sync with state so the animation loop always reads latest
   useEffect(() => {
@@ -118,6 +119,10 @@ export default function DeviceCameraStream({
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      // Remember the exact frame size sent to the model, so the overlay can
+      // scale boxes against the space they were detected in, not the native
+      // webcam resolution (those two only match by coincidence).
+      sentFrameSizeRef.current = { w: targetW, h: targetH };
 
       ctx.drawImage(video, 0, 0, targetW, targetH);
 
@@ -225,9 +230,13 @@ export default function DeviceCameraStream({
           : box.target;
       });
 
-      // Map native video coords → displayed canvas coords (object-cover geometry)
-      const vw = video.videoWidth || 1;
-      const vh = video.videoHeight || 1;
+      // Map detection-space coords → displayed canvas coords (object-cover geometry).
+      // Boxes come back in the coordinate space of the frame we actually uploaded
+      // (capped at 640px wide), NOT the camera's native resolution — those differ
+      // on virtually every real webcam (e.g. 1280×720), which is what caused boxes
+      // to render shrunk into the corner.
+      const vw = sentFrameSizeRef.current.w || video.videoWidth || 1;
+      const vh = sentFrameSizeRef.current.h || video.videoHeight || 1;
       const scale = Math.max(w / vw, h / vh);
       const offsetX = (w - vw * scale) / 2;
       const offsetY = (h - vh * scale) / 2;
@@ -294,10 +303,23 @@ export default function DeviceCameraStream({
       try {
         const constraints: MediaStreamConstraints = {
           video: deviceId
-            ? { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
+            ? { deviceId: { ideal: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
             : { width: { ideal: 640 }, height: { ideal: 480 } },
         };
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err: any) {
+          // deviceId saved for this station doesn't exist on this browser/device.
+          // Fall back to the default camera instead of failing outright.
+          if (err.name === "OverconstrainedError" && deviceId) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: 640 }, height: { ideal: 480 } },
+            });
+          } else {
+            throw err;
+          }
+        }
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
 
         streamRef.current = stream;

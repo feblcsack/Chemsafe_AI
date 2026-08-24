@@ -112,44 +112,33 @@ async def monitor_camera_station(station_id: str, camera_url: str, zone_id: str)
         except Exception as e:
             logger.error(f"Failed to fetch zone requirements: {e}")
     
-    encode_quality = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))  # 75 is good balance
-
     try:
         while station_id in _active_monitors:
             frame = await asyncio.to_thread(reader.read_frame)
-
+            
             if frame is None:
                 await asyncio.sleep(1)  # Wait before retry
                 continue
-
+            
             now = time.time()
-
-            # Encode + store the frame for MJPEG preview on EVERY loop
-            # iteration, decoupled from the PPE detection throttle below.
-            #
-            # Previously this encode+store happened *inside* the
-            # compliance-interval-gated block, so the live preview only got
-            # a new frame roughly once every COMPLIANCE_CHECK_INTERVAL_S
-            # (1.2s default) — the MJPEG generator polls at 20fps but had
-            # nothing new to send ~93% of the time, so the stream looked
-            # frozen then jumped, i.e. visibly choppy. Detection is
-            # expensive (CPU-bound ML inference) and should stay throttled;
-            # frame capture + JPEG encode is cheap and should run as fast as
-            # the camera can deliver frames so the preview looks live.
+            
+            # Only run detection at configured interval
+            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
+                await asyncio.sleep(0.2)  # Shorter sleep for faster loop iteration
+                continue
+            
+            last_compliance_check = now
+            
+            # Convert frame to JPEG bytes for PPE engine
+            # Use adaptive quality: lower quality = faster encoding
+            encode_quality = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))  # 75 is good balance
             _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, encode_quality])
             frame_bytes = buffer.tobytes()
+            
+            # Store frame bytes for MJPEG streaming
             _active_monitors[station_id]['last_frame_bytes'] = frame_bytes
             _active_monitors[station_id]['last_frame_time'] = now
-
-            # Only run PPE detection (the expensive part) at the configured
-            # interval — this throttle is what keeps CPU usage sane on
-            # Railway's shared plan, not the preview frame rate.
-            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
-                await asyncio.sleep(0.05)  # keep loop responsive for smooth preview capture
-                continue
-
-            last_compliance_check = now
-
+            
             # Run PPE detection
             result = await asyncio.to_thread(
                 ppe_engine.detect, 
@@ -273,82 +262,6 @@ async def start_monitoring(background_tasks: BackgroundTasks):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/restart-station/{station_id}")
-async def restart_station(station_id: str):
-    """
-    Stop (if running) and re-start monitoring for a single station,
-    re-reading its camera_url fresh from Supabase.
-
-    This exists because /start-monitoring skips any station_id already
-    present in _active_monitors — so editing camera_url in the DB (e.g.
-    swapping in a new ngrok URL) does NOT propagate into the already-running
-    background task on its own. The frontend must call this endpoint right
-    after a successful station update, or the monitor silently keeps using
-    the stale URL until the whole backend process restarts.
-    """
-    if not supabase:
-        raise HTTPException(status_code=500, detail="Supabase not configured")
-
-    # Stop existing monitor for this station, if any
-    if station_id in _active_monitors:
-        task = _active_monitors[station_id].get('task')
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        del _active_monitors[station_id]
-        logger.info(f"Stopped existing monitor for station {station_id} before restart")
-
-    # Re-fetch fresh station data from Supabase
-    try:
-        result = supabase.table("monitoring_stations").select("*").eq("id", station_id).single().execute()
-    except Exception as e:
-        logger.error(f"Failed to fetch station {station_id}: {e}")
-        raise HTTPException(status_code=404, detail="Station not found")
-
-    if not result.data:
-        raise HTTPException(status_code=404, detail="Station not found")
-
-    station = result.data
-    camera_url = station.get('camera_url')
-    zone_id = station.get('zone_id')
-    status = station.get('status')
-
-    if status != "active":
-        return {
-            "message": "Station is not active, not starting monitor",
-            "station_id": station_id,
-            "status": status
-        }
-
-    if not camera_url or not zone_id:
-        raise HTTPException(status_code=400, detail="Station missing camera_url or zone_id")
-
-    _active_monitors[station_id] = {
-        'station_name': station['station_name'],
-        'camera_url': camera_url,
-        'zone_id': zone_id,
-        'started_at': datetime.now().isoformat(),
-        'last_detection': None,
-        'last_frame_bytes': None,
-        'last_frame_time': 0,
-    }
-
-    task = asyncio.create_task(monitor_camera_station(station_id, camera_url, zone_id))
-    _active_monitors[station_id]['task'] = task
-
-    logger.info(f"Restarted monitoring for station {station_id} with camera_url={camera_url}")
-
-    return {
-        "message": "Station restarted",
-        "station_id": station_id,
-        "station_name": station['station_name'],
-        "camera_url": camera_url
-    }
-
-
 @router.post("/stop-monitoring")
 async def stop_monitoring():
     """Stop all camera monitoring tasks"""
@@ -392,8 +305,39 @@ async def get_monitoring_status():
     }
 
 
+def _log_ppe_events(zone_id: str, station_id: str, status: str, detections: list):
+    """
+    Runs after the response is already sent (see BackgroundTasks below).
+    Fetches workers in the zone and writes their ppe_events rows in a single
+    batch insert instead of one `await`-ed insert per worker — with 5-10
+    workers in a zone that was 5-10 sequential DB round-trips blocking the
+    detection response back to the browser for no reason (the browser only
+    needs the detection result, not confirmation the log write finished).
+    """
+    if not supabase:
+        return
+    try:
+        workers_result = supabase.table("worker_zone_map").select("worker_id").eq("zone_id", zone_id).execute()
+        if not workers_result.data:
+            return
+        rows = [
+            {
+                "worker_id": worker_row["worker_id"],
+                "zone_id": zone_id,
+                "detected_ppe": detections,
+                "compliance_status": status,
+                "camera_station_id": station_id,
+            }
+            for worker_row in workers_result.data
+        ]
+        supabase.table("ppe_events").insert(rows).execute()
+    except Exception as e:
+        logger.error(f"Failed to log PPE events for zone {zone_id}: {e}")
+
+
 @router.post("/detect-frame")
 async def detect_frame(
+    background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     station_id: str = Form(...),
     required_ppe: str = Form("[]")
@@ -429,28 +373,14 @@ async def detect_frame(
             except Exception as e:
                 logger.warning(f"Failed to fetch zone for station {station_id}: {e}")
         
-        # Log PPE events if we have zone_id
+        # Log PPE events if we have zone_id — deferred to a background task
+        # (batched insert) so the browser gets the detection result immediately
+        # instead of waiting on N sequential DB round-trips.
         if supabase and zone_id:
             status = "compliant" if result['compliant'] else "violation"
-            
-            # Get workers in zone
-            try:
-                workers_result = supabase.table("worker_zone_map").select("worker_id").eq("zone_id", zone_id).execute()
-                if workers_result.data:
-                    for worker_row in workers_result.data:
-                        worker_id = worker_row['worker_id']
-                        try:
-                            supabase.table("ppe_events").insert({
-                                "worker_id": worker_id,
-                                "zone_id": zone_id,
-                                "detected_ppe": result['detections'],
-                                "compliance_status": status,
-                                "camera_station_id": station_id
-                            }).execute()
-                        except Exception as e:
-                            logger.error(f"Failed to log PPE event for worker {worker_id}: {e}")
-            except Exception as e:
-                logger.error(f"Failed to fetch workers for zone {zone_id}: {e}")
+            background_tasks.add_task(
+                _log_ppe_events, zone_id, station_id, status, result['detections']
+            )
         
         # Return detection result
         return {

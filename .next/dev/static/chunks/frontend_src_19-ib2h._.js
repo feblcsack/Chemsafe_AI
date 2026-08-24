@@ -4654,6 +4654,10 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
     const inFlightRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(false); // skip frame if previous request still pending
     const detectionRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null); // stable ref for rAF closure
     const smoothedBoxesRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(new Map());
+    const sentFrameSizeRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])({
+        w: 1,
+        h: 1
+    }); // actual size of the frame sent to /detect-frame
     // Keep ref in sync with state so the animation loop always reads latest
     (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
         "DeviceCameraStream.useEffect": ()=>{
@@ -4706,6 +4710,13 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                         canvas.width = targetW;
                         canvas.height = targetH;
                     }
+                    // Remember the exact frame size sent to the model, so the overlay can
+                    // scale boxes against the space they were detected in, not the native
+                    // webcam resolution (those two only match by coincidence).
+                    sentFrameSizeRef.current = {
+                        w: targetW,
+                        h: targetH
+                    };
                     ctx.drawImage(video, 0, 0, targetW, targetH);
                     canvas.toBlob({
                         "DeviceCameraStream.useCallback[startFrameCapture]": async (blob)=>{
@@ -4809,9 +4820,13 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                             ] : box.target;
                         }
                     }["DeviceCameraStream.useCallback[startAnimation].tick"]);
-                    // Map native video coords → displayed canvas coords (object-cover geometry)
-                    const vw = video.videoWidth || 1;
-                    const vh = video.videoHeight || 1;
+                    // Map detection-space coords → displayed canvas coords (object-cover geometry).
+                    // Boxes come back in the coordinate space of the frame we actually uploaded
+                    // (capped at 640px wide), NOT the camera's native resolution — those differ
+                    // on virtually every real webcam (e.g. 1280×720), which is what caused boxes
+                    // to render shrunk into the corner.
+                    const vw = sentFrameSizeRef.current.w || video.videoWidth || 1;
+                    const vh = sentFrameSizeRef.current.h || video.videoHeight || 1;
                     const scale = Math.max(w / vw, h / vh);
                     const offsetX = (w - vw * scale) / 2;
                     const offsetY = (h - vh * scale) / 2;
@@ -4911,7 +4926,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                     const constraints = {
                         video: deviceId ? {
                             deviceId: {
-                                exact: deviceId
+                                ideal: deviceId
                             },
                             width: {
                                 ideal: 640
@@ -4928,7 +4943,27 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                             }
                         }
                     };
-                    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    let stream;
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    } catch (err) {
+                        // deviceId saved for this station doesn't exist on this browser/device.
+                        // Fall back to the default camera instead of failing outright.
+                        if (err.name === "OverconstrainedError" && deviceId) {
+                            stream = await navigator.mediaDevices.getUserMedia({
+                                video: {
+                                    width: {
+                                        ideal: 640
+                                    },
+                                    height: {
+                                        ideal: 480
+                                    }
+                                }
+                            });
+                        } else {
+                            throw err;
+                        }
+                    }
                     if (cancelled) {
                         stream.getTracks().forEach({
                             "DeviceCameraStream.useEffect.init": (t)=>t.stop()
@@ -5009,7 +5044,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                         muted: true
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 364,
+                        lineNumber: 386,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("canvas", {
@@ -5021,7 +5056,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                         }
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 372,
+                        lineNumber: 394,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("canvas", {
@@ -5029,7 +5064,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                         className: "hidden"
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 379,
+                        lineNumber: 401,
                         columnNumber: 9
                     }, this),
                     streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5039,14 +5074,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 className: "w-1.5 h-1.5 bg-white rounded-full animate-pulse"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 384,
+                                lineNumber: 406,
                                 columnNumber: 13
                             }, this),
                             "LIVE"
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 383,
+                        lineNumber: 405,
                         columnNumber: 11
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5059,14 +5094,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         size: 11
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 392,
+                                        lineNumber: 414,
                                         columnNumber: 13
                                     }, this),
                                     deviceLabel || "Device Camera"
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 391,
+                                lineNumber: 413,
                                 columnNumber: 11
                             }, this),
                             detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5079,13 +5114,13 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 396,
+                                lineNumber: 418,
                                 columnNumber: 13
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 390,
+                        lineNumber: 412,
                         columnNumber: 9
                     }, this),
                     detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5099,14 +5134,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             size: 14
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 411,
+                                            lineNumber: 433,
                                             columnNumber: 19
                                         }, this),
                                         " PPE compliant"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 411,
+                                    lineNumber: 433,
                                     columnNumber: 17
                                 }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                                     children: [
@@ -5114,19 +5149,19 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             size: 14
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 413,
+                                            lineNumber: 435,
                                             columnNumber: 19
                                         }, this),
                                         " PPE violation"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 413,
+                                    lineNumber: 435,
                                     columnNumber: 17
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 405,
+                                lineNumber: 427,
                                 columnNumber: 13
                             }, this),
                             personCount > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5136,7 +5171,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         size: 11
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 418,
+                                        lineNumber: 440,
                                         columnNumber: 17
                                     }, this),
                                     " ",
@@ -5146,13 +5181,13 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 417,
+                                lineNumber: 439,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 404,
+                        lineNumber: 426,
                         columnNumber: 11
                     }, this),
                     loading && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5164,19 +5199,19 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     className: "animate-spin w-6 h-6 border-2 border-white border-t-transparent rounded-full mx-auto mb-2"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 428,
+                                    lineNumber: 450,
                                     columnNumber: 15
                                 }, this),
                                 "Starting camera…"
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 427,
+                            lineNumber: 449,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 426,
+                        lineNumber: 448,
                         columnNumber: 11
                     }, this),
                     error && streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5187,14 +5222,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                 className: "flex-shrink-0 mt-0.5"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                lineNumber: 437,
+                                lineNumber: 459,
                                 columnNumber: 13
                             }, this),
                             error
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 436,
+                        lineNumber: 458,
                         columnNumber: 11
                     }, this),
                     error && !streaming && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5207,25 +5242,25 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     className: "mx-auto mb-2 opacity-50"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 446,
+                                    lineNumber: 468,
                                     columnNumber: 15
                                 }, this),
                                 error
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 445,
+                            lineNumber: 467,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                        lineNumber: 444,
+                        lineNumber: 466,
                         columnNumber: 11
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                lineNumber: 362,
+                lineNumber: 384,
                 columnNumber: 7
             }, this),
             detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
@@ -5240,7 +5275,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "Detected objects"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 458,
+                                    lineNumber: 480,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5250,7 +5285,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         children: "No objects detected"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 461,
+                                        lineNumber: 483,
                                         columnNumber: 19
                                     }, this) : detection.detections.map((det, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
                                             variant: det.class === "Person" ? "default" : [
@@ -5270,18 +5305,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             ]
                                         }, idx, true, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 464,
+                                            lineNumber: 486,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 459,
+                                    lineNumber: 481,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 457,
+                            lineNumber: 479,
                             columnNumber: 13
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5292,7 +5327,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "PPE equipped"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 485,
+                                    lineNumber: 507,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5302,7 +5337,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                         children: "No PPE detected"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                        lineNumber: 488,
+                                        lineNumber: 510,
                                         columnNumber: 19
                                     }, this) : getDetectedPPE().map((ppe, idx)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                             className: "flex items-center gap-1 text-xs bg-safe/15 text-safe px-2 py-1 rounded",
@@ -5311,7 +5346,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                                     size: 11
                                                 }, void 0, false, {
                                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                                    lineNumber: 492,
+                                                    lineNumber: 514,
                                                     columnNumber: 23
                                                 }, this),
                                                 " ",
@@ -5319,18 +5354,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             ]
                                         }, idx, true, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 491,
+                                            lineNumber: 513,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 486,
+                                    lineNumber: 508,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 484,
+                            lineNumber: 506,
                             columnNumber: 13
                         }, this),
                         detection.violations.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5343,14 +5378,14 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             size: 12
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 502,
+                                            lineNumber: 524,
                                             columnNumber: 19
                                         }, this),
                                         " Violations"
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 501,
+                                    lineNumber: 523,
                                     columnNumber: 17
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5360,18 +5395,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             children: v
                                         }, idx, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 506,
+                                            lineNumber: 528,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 504,
+                                    lineNumber: 526,
                                     columnNumber: 17
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 500,
+                            lineNumber: 522,
                             columnNumber: 15
                         }, this),
                         requiredPPE.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5382,7 +5417,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     children: "Required PPE"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 516,
+                                    lineNumber: 538,
                                     columnNumber: 17
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5392,18 +5427,18 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                             children: ppe.replace(/_/g, " ")
                                         }, idx, false, {
                                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                            lineNumber: 519,
+                                            lineNumber: 541,
                                             columnNumber: 21
                                         }, this))
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 517,
+                                    lineNumber: 539,
                                     columnNumber: 17
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 515,
+                            lineNumber: 537,
                             columnNumber: 15
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -5416,7 +5451,7 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 528,
+                                    lineNumber: 550,
                                     columnNumber: 15
                                 }, this),
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
@@ -5427,34 +5462,34 @@ function DeviceCameraStream({ stationId, stationName, deviceId, deviceLabel, req
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                                    lineNumber: 529,
+                                    lineNumber: 551,
                                     columnNumber: 15
                                 }, this)
                             ]
                         }, void 0, true, {
                             fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                            lineNumber: 527,
+                            lineNumber: 549,
                             columnNumber: 13
                         }, this)
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                    lineNumber: 456,
+                    lineNumber: 478,
                     columnNumber: 11
                 }, this)
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-                lineNumber: 455,
+                lineNumber: 477,
                 columnNumber: 9
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/frontend/src/components/DeviceCameraStream.tsx",
-        lineNumber: 361,
+        lineNumber: 383,
         columnNumber: 5
     }, this);
 }
-_s(DeviceCameraStream, "XkBYJqpIS9n+/5tckFSD05AUbJw=");
+_s(DeviceCameraStream, "Q+SDlb+YKOe2hotNSSm6abMYQwk=");
 _c = DeviceCameraStream;
 var _c;
 __turbopack_context__.k.register(_c, "DeviceCameraStream");
