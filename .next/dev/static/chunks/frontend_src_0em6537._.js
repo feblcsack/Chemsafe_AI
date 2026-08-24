@@ -1278,7 +1278,6 @@ var _s = __turbopack_context__.k.signature();
 ;
 ;
 ;
-// Icon mapping for hazard types
 const HAZARD_ICONS = {
     SKULL_AND_CROSSBONES: __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$skull$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Skull$3e$__["Skull"],
     FLAME: __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$flame$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Flame$3e$__["Flame"],
@@ -1290,7 +1289,6 @@ const HAZARD_ICONS = {
     GAS_CYLINDER: __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$package$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Package$3e$__["Package"],
     FLAME_OVER_CIRCLE: __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$trending$2d$up$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__TrendingUp$3e$__["TrendingUp"]
 };
-// Safety score calculation based on hazard severity
 function calculateSafetyScore(hazards) {
     const severityWeights = {
         SKULL_AND_CROSSBONES: 10,
@@ -1311,21 +1309,24 @@ function calculateSafetyScore(hazards) {
     const maxPossible = hazards.length * 10;
     const score = Math.max(0, 100 - Math.round(totalWeight / maxPossible * 100));
     let level = "Low Risk";
-    let color = "text-safe";
+    let color = "text-emerald-600";
+    let borderColor = "border-emerald-300";
     if (score < 40) {
         level = "High Risk";
-        color = "text-corrosive";
+        color = "text-red-600";
+        borderColor = "border-red-300";
     } else if (score < 70) {
         level = "Medium Risk";
-        color = "text-hazard";
+        color = "text-amber-500";
+        borderColor = "border-amber-300";
     }
     return {
         score,
         level,
-        color
+        color,
+        borderColor
     };
 }
-// Mock AI-powered similar products (could be replaced with real GenAI API)
 function generateSimilarProducts(hazards) {
     const productTemplates = {
         CORROSION: [
@@ -1382,7 +1383,6 @@ function generateSimilarProducts(hazards) {
             });
         }
     });
-    // Add generic safer alternatives if none found
     if (similar.length === 0) {
         similar.push({
             name: "Eco-friendly cleaner",
@@ -1418,7 +1418,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                     duration: 0.5
                 },
                 children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
-                    className: `border-2 ${safety.score < 40 ? 'border-corrosive/50' : safety.score < 70 ? 'border-hazard/50' : 'border-safe/50'}`,
+                    className: `bg-white border-2 shadow-sm ${safety.borderColor}`,
                     children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
                         className: "pt-6",
                         children: [
@@ -1428,7 +1428,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                         children: [
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                className: "text-steel text-sm mb-1",
+                                                className: "text-slate-500 font-medium text-sm mb-1",
                                                 children: "Overall Safety Assessment"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1472,7 +1472,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                         stroke: "currentColor",
                                                         strokeWidth: "8",
                                                         fill: "none",
-                                                        className: "text-white/10"
+                                                        className: "text-slate-100"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                         lineNumber: 164,
@@ -1536,23 +1536,32 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                 columnNumber: 13
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                className: "flex items-start gap-2 p-3 rounded-lg bg-white/5",
+                                className: "flex items-start gap-3 p-4 rounded-lg bg-slate-50 border border-slate-100",
                                 children: [
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$info$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Info$3e$__["Info"], {
-                                        size: 16,
-                                        className: "text-steel mt-0.5 flex-shrink-0"
+                                        size: 18,
+                                        className: "text-slate-500 mt-0.5 flex-shrink-0"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                         lineNumber: 196,
                                         columnNumber: 15
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                        className: "text-sm text-steel",
+                                        className: "text-sm text-slate-700 leading-relaxed",
                                         children: [
-                                            hazards.length,
-                                            " hazard",
-                                            hazards.length > 1 ? 's' : '',
-                                            " detected.",
+                                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
+                                                className: "font-semibold",
+                                                children: [
+                                                    hazards.length,
+                                                    " hazard",
+                                                    hazards.length > 1 ? 's' : '',
+                                                    " detected."
+                                                ]
+                                            }, void 0, true, {
+                                                fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
+                                                lineNumber: 198,
+                                                columnNumber: 17
+                                            }, this),
                                             safety.score < 70 ? ' Use with extreme caution and follow all safety guidelines.' : ' Handle with care and follow recommended practices.'
                                         ]
                                     }, void 0, true, {
@@ -1586,11 +1595,11 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                 className: "space-y-3",
                 children: [
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("h3", {
-                        className: "font-display font-semibold flex items-center gap-2",
+                        className: "font-display font-bold text-slate-800 flex items-center gap-2",
                         children: [
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$triangle$2d$alert$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__AlertTriangle$3e$__["AlertTriangle"], {
-                                size: 18,
-                                className: "text-hazard"
+                                size: 20,
+                                className: "text-amber-500"
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                 lineNumber: 209,
@@ -1621,10 +1630,10 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                 delay: index * 0.1
                             },
                             children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
-                                className: "border-white/10 hover:border-hazard/30 transition-all",
+                                className: "bg-white border-slate-200 shadow-sm hover:border-amber-300 transition-all",
                                 children: [
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardHeader"], {
-                                        className: "cursor-pointer",
+                                        className: "cursor-pointer pb-4",
                                         onClick: ()=>setExpandedHazard(isExpanded ? null : hazard.class),
                                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                             className: "flex items-center justify-between",
@@ -1633,10 +1642,10 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                     className: "flex items-center gap-3",
                                                     children: [
                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                                            className: "p-2 rounded-lg bg-hazard/10",
+                                                            className: "p-2.5 rounded-lg bg-amber-50 border border-amber-100",
                                                             children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Icon, {
-                                                                size: 20,
-                                                                className: "text-hazard"
+                                                                size: 22,
+                                                                className: "text-amber-600"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                                 lineNumber: 234,
@@ -1650,7 +1659,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                                                             children: [
                                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardTitle"], {
-                                                                    className: "text-base",
+                                                                    className: "text-base text-slate-800",
                                                                     children: hazard.label
                                                                 }, void 0, false, {
                                                                     fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1658,8 +1667,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                     columnNumber: 25
                                                                 }, this),
                                                                 detection && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
-                                                                    variant: "muted",
-                                                                    className: "mt-1",
+                                                                    className: "mt-1.5 text-slate-600 border border-slate-200 bg-slate-100 font-normal",
                                                                     children: [
                                                                         Math.round(detection.confidence * 100),
                                                                         "% confidence"
@@ -1667,7 +1675,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                 }, void 0, true, {
                                                                     fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                                     lineNumber: 239,
-                                                                    columnNumber: 27
+                                                                    columnNumber: 26
                                                                 }, this)
                                                             ]
                                                         }, void 0, true, {
@@ -1690,7 +1698,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                     },
                                                     children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$chevron$2d$down$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__ChevronDown$3e$__["ChevronDown"], {
                                                         size: 20,
-                                                        className: "text-steel"
+                                                        className: "text-slate-400"
                                                     }, void 0, false, {
                                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                         lineNumber: 249,
@@ -1733,9 +1741,10 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                 className: "pt-0 space-y-4",
                                                 children: [
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                                        className: "px-1",
                                                         children: [
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                                className: "text-steel text-sm mb-3",
+                                                                className: "text-slate-600 text-sm mb-4 leading-relaxed",
                                                                 children: hazard.plain_meaning
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1743,14 +1752,14 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                 columnNumber: 27
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                                                className: "space-y-2",
+                                                                className: "space-y-3 bg-slate-50 p-4 rounded-lg border border-slate-100",
                                                                 children: [
                                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("h4", {
-                                                                        className: "font-display font-semibold text-sm flex items-center gap-2",
+                                                                        className: "font-display font-semibold text-sm text-slate-800 flex items-center gap-2",
                                                                         children: [
                                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$shield$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Shield$3e$__["Shield"], {
-                                                                                size: 14,
-                                                                                className: "text-safe"
+                                                                                size: 16,
+                                                                                className: "text-emerald-600"
                                                                             }, void 0, false, {
                                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                                                 lineNumber: 268,
@@ -1764,7 +1773,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                         columnNumber: 29
                                                                     }, this),
                                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("ul", {
-                                                                        className: "space-y-1.5",
+                                                                        className: "space-y-2.5",
                                                                         children: hazard.safety_tips.map((tip, i)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].li, {
                                                                                 initial: {
                                                                                     opacity: 0,
@@ -1777,18 +1786,18 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                                 transition: {
                                                                                     delay: 0.1 * i
                                                                                 },
-                                                                                className: "flex gap-2 text-sm",
+                                                                                className: "flex gap-2.5 text-sm",
                                                                                 children: [
                                                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$circle$2d$check$2d$big$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__CheckCircle$3e$__["CheckCircle"], {
-                                                                                        size: 14,
-                                                                                        className: "text-safe flex-shrink-0 mt-0.5"
+                                                                                        size: 16,
+                                                                                        className: "text-emerald-500 flex-shrink-0 mt-0.5"
                                                                                     }, void 0, false, {
                                                                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                                                         lineNumber: 280,
                                                                                         columnNumber: 35
                                                                                     }, this),
                                                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                                                                                        className: "text-steel",
+                                                                                        className: "text-slate-700",
                                                                                         children: tip
                                                                                     }, void 0, false, {
                                                                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1819,12 +1828,12 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                         columnNumber: 25
                                                     }, this),
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                                        className: "pt-3 border-t border-white/10",
+                                                        className: "pt-4 mt-2 border-t border-slate-100 px-1",
                                                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("a", {
                                                             href: `https://www.osha.gov/hazcom`,
                                                             target: "_blank",
                                                             rel: "noopener noreferrer",
-                                                            className: "inline-flex items-center gap-2 text-sm text-hazard hover:underline",
+                                                            className: "inline-flex items-center gap-2 text-sm font-medium text-amber-600 hover:text-amber-700 hover:underline",
                                                             children: [
                                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$external$2d$link$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__ExternalLink$3e$__["ExternalLink"], {
                                                                     size: 14
@@ -1892,15 +1901,15 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                     delay: 0.3
                 },
                 children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
-                    className: "border-blue-500/30 bg-blue-500/5",
+                    className: "bg-blue-50 border-blue-200 shadow-sm",
                     children: [
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardHeader"], {
                             children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardTitle"], {
-                                className: "text-base flex items-center gap-2",
+                                className: "text-base text-blue-900 flex items-center gap-2",
                                 children: [
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$activity$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Activity$3e$__["Activity"], {
                                         size: 18,
-                                        className: "text-blue-500"
+                                        className: "text-blue-600"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                         lineNumber: 320,
@@ -1919,20 +1928,21 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                             columnNumber: 13
                         }, this),
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
-                            className: "space-y-2 text-sm",
+                            className: "space-y-3 text-sm",
                             children: [
                                 pubchemData.IUPACName && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                    className: "flex flex-col gap-1",
                                     children: [
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                                            className: "text-steel",
-                                            children: "IUPAC Name: "
+                                            className: "text-blue-700/70 font-medium text-xs uppercase tracking-wider",
+                                            children: "IUPAC Name"
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                             lineNumber: 327,
                                             columnNumber: 19
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                                            className: "text-paper",
+                                            className: "text-slate-800",
                                             children: pubchemData.IUPACName
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1946,17 +1956,18 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                     columnNumber: 17
                                 }, this),
                                 pubchemData.MolecularFormula && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                    className: "flex flex-col gap-1",
                                     children: [
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                                            className: "text-steel",
-                                            children: "Formula: "
+                                            className: "text-blue-700/70 font-medium text-xs uppercase tracking-wider",
+                                            children: "Formula"
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                             lineNumber: 333,
                                             columnNumber: 19
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                                            className: "font-mono text-paper",
+                                            className: "font-mono text-slate-800 bg-white px-2 py-1 rounded border border-blue-100 w-fit",
                                             children: pubchemData.MolecularFormula
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -1970,12 +1981,12 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                     columnNumber: 17
                                 }, this),
                                 pubchemData.cid && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                    className: "pt-2",
+                                    className: "pt-3 mt-1 border-t border-blue-200/60",
                                     children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("a", {
                                         href: `https://pubchem.ncbi.nlm.nih.gov/compound/${pubchemData.cid}`,
                                         target: "_blank",
                                         rel: "noopener noreferrer",
-                                        className: "inline-flex items-center gap-2 text-blue-400 hover:underline",
+                                        className: "inline-flex items-center gap-2 font-medium text-blue-700 hover:text-blue-800 hover:underline",
                                         children: [
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$external$2d$link$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__ExternalLink$3e$__["ExternalLink"], {
                                                 size: 14
@@ -2026,7 +2037,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                     delay: 0.4
                 },
                 children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Card"], {
-                    className: "border-purple-500/30 bg-purple-500/5",
+                    className: "bg-purple-50 border-purple-200 shadow-sm",
                     children: [
                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardHeader"], {
                             className: "cursor-pointer",
@@ -2035,11 +2046,11 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                 className: "flex items-center justify-between",
                                 children: [
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardTitle"], {
-                                        className: "text-base flex items-center gap-2",
+                                        className: "text-base text-purple-900 flex items-center gap-2",
                                         children: [
                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$sparkles$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Sparkles$3e$__["Sparkles"], {
                                                 size: 18,
-                                                className: "text-purple-400"
+                                                className: "text-purple-600"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                 lineNumber: 365,
@@ -2061,7 +2072,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                         },
                                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$chevron$2d$down$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__ChevronDown$3e$__["ChevronDown"], {
                                             size: 20,
-                                            className: "text-steel"
+                                            className: "text-purple-400"
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                             lineNumber: 372,
@@ -2101,7 +2112,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                     duration: 0.3
                                 },
                                 children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$card$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["CardContent"], {
-                                    className: "space-y-3",
+                                    className: "space-y-3 pt-0",
                                     children: [
                                         similarProducts.map((product, index)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].div, {
                                                 initial: {
@@ -2115,13 +2126,13 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                 transition: {
                                                     delay: index * 0.1
                                                 },
-                                                className: "flex items-start gap-3 p-3 rounded-lg bg-white/5 hover:bg-white/10 transition-all",
+                                                className: "flex items-start gap-3 p-3.5 rounded-lg bg-white border border-purple-100 hover:border-purple-300 shadow-sm transition-all",
                                                 children: [
                                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                                        className: "p-2 rounded-lg bg-safe/10",
+                                                        className: "p-2 rounded-lg bg-emerald-50 border border-emerald-100",
                                                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$lightbulb$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Lightbulb$3e$__["Lightbulb"], {
-                                                            size: 16,
-                                                            className: "text-safe"
+                                                            size: 18,
+                                                            className: "text-emerald-600"
                                                         }, void 0, false, {
                                                             fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                                             lineNumber: 395,
@@ -2136,7 +2147,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                         className: "flex-1",
                                                         children: [
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("h4", {
-                                                                className: "font-display font-semibold text-sm mb-1",
+                                                                className: "font-display font-semibold text-sm text-slate-800 mb-1",
                                                                 children: product.name
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -2144,7 +2155,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                 columnNumber: 25
                                                             }, this),
                                                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                                className: "text-steel text-xs",
+                                                                className: "text-slate-600 text-xs leading-relaxed",
                                                                 children: product.reason
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -2152,7 +2163,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                                 columnNumber: 25
                                                             }, this),
                                                             product.safer && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$badge$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Badge"], {
-                                                                className: "mt-2 bg-safe/20 text-safe border-safe/30",
+                                                                className: "mt-2.5 bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
                                                                 children: "Safer option"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -2172,9 +2183,9 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                                                 columnNumber: 21
                                             }, this)),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                                            className: "pt-2 text-center",
+                                            className: "pt-3 text-center",
                                             children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
-                                                className: "text-xs text-steel italic",
+                                                className: "text-xs text-purple-600/80 italic font-medium",
                                                 children: "💡 Suggestions powered by AI based on detected hazards"
                                             }, void 0, false, {
                                                 fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
@@ -2225,18 +2236,19 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                 transition: {
                     delay: 0.5
                 },
-                className: "flex flex-wrap gap-3 justify-center",
+                className: "flex flex-wrap gap-3 justify-center pb-4",
                 children: [
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
                         variant: "outline",
                         size: "sm",
-                        className: "gap-2",
+                        className: "gap-2 bg-white text-slate-700 border-slate-300 shadow-sm hover:bg-slate-50 hover:text-slate-900",
                         asChild: true,
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("a", {
                             href: "tel:18002221222",
                             children: [
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$shield$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Shield$3e$__["Shield"], {
-                                    size: 14
+                                    size: 14,
+                                    className: "text-slate-500"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                     lineNumber: 430,
@@ -2257,7 +2269,7 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$components$2f$ui$2f$button$2e$tsx__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Button"], {
                         variant: "outline",
                         size: "sm",
-                        className: "gap-2",
+                        className: "gap-2 bg-white text-slate-700 border-slate-300 shadow-sm hover:bg-slate-50 hover:text-slate-900",
                         asChild: true,
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("a", {
                             href: "https://www.osha.gov/hazcom",
@@ -2265,7 +2277,8 @@ function EnhancedHazardResult({ detections, hazards, pubchemData }) {
                             rel: "noopener noreferrer",
                             children: [
                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$external$2d$link$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__ExternalLink$3e$__["ExternalLink"], {
-                                    size: 14
+                                    size: 14,
+                                    className: "text-slate-500"
                                 }, void 0, false, {
                                     fileName: "[project]/frontend/src/components/EnhancedHazardResult.tsx",
                                     lineNumber: 436,
@@ -2338,6 +2351,7 @@ function GHSScanner({ onResult }) {
     const successTimeoutRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const animationFrameRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const [ready, setReady] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
+    const [modelProgress, setModelProgress] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(0); // 0-100, null once loaded
     const [scanning, setScanning] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
     const [error, setError] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(null);
     const [liveDetections, setLiveDetections] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])([]);
@@ -2398,6 +2412,34 @@ function GHSScanner({ onResult }) {
                 "GHSScanner.useEffect": ()=>stream?.getTracks().forEach({
                         "GHSScanner.useEffect": (t)=>t.stop()
                     }["GHSScanner.useEffect"])
+            })["GHSScanner.useEffect"];
+        }
+    }["GHSScanner.useEffect"], []);
+    // Kick off the ~12MB GHS model download in parallel with camera setup, so
+    // it's ready (or close to it) by the time the user wants to scan. Without
+    // this, the model silently downloads on the first preview tick with no
+    // feedback — this surfaces that as a progress bar instead.
+    (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
+        "GHSScanner.useEffect": ()=>{
+            let cancelled = false;
+            (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$src$2f$lib$2f$onnx$2f$inference$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__["getSession"])({
+                "GHSScanner.useEffect": ({ loaded, total })=>{
+                    if (cancelled) return;
+                    setModelProgress(total > 0 ? Math.round(loaded / total * 100) : null);
+                }
+            }["GHSScanner.useEffect"]).then({
+                "GHSScanner.useEffect": ()=>{
+                    if (!cancelled) setModelProgress(null);
+                }
+            }["GHSScanner.useEffect"]).catch({
+                "GHSScanner.useEffect": ()=>{
+                    if (!cancelled) setError("Couldn't load the detection model. Check your connection and reload.");
+                }
+            }["GHSScanner.useEffect"]);
+            return ({
+                "GHSScanner.useEffect": ()=>{
+                    cancelled = true;
+                }
             })["GHSScanner.useEffect"];
         }
     }["GHSScanner.useEffect"], []);
@@ -2624,7 +2666,7 @@ function GHSScanner({ onResult }) {
                 children: ready ? "center the label in frame" : "waking up the camera…"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 276,
+                lineNumber: 298,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].div, {
@@ -2648,12 +2690,12 @@ function GHSScanner({ onResult }) {
                         className: "w-full h-full object-cover"
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                        lineNumber: 289,
+                        lineNumber: 311,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(ScannerCorners, {}, void 0, false, {
                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                        lineNumber: 292,
+                        lineNumber: 314,
                         columnNumber: 9
                     }, this),
                     displayDetections.map((d, i)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].div, {
@@ -2697,12 +2739,12 @@ function GHSScanner({ onResult }) {
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                lineNumber: 309,
+                                lineNumber: 331,
                                 columnNumber: 13
                             }, this)
                         }, `${d.class}-${i}`, false, {
                             fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                            lineNumber: 295,
+                            lineNumber: 317,
                             columnNumber: 11
                         }, this)),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$components$2f$AnimatePresence$2f$index$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["AnimatePresence"], {
@@ -2744,12 +2786,12 @@ function GHSScanner({ onResult }) {
                                             size: 28
                                         }, void 0, false, {
                                             fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                            lineNumber: 335,
+                                            lineNumber: 357,
                                             columnNumber: 19
                                         }, this)
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                        lineNumber: 334,
+                                        lineNumber: 356,
                                         columnNumber: 17
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2757,7 +2799,7 @@ function GHSScanner({ onResult }) {
                                         children: "Pictogram detected"
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                        lineNumber: 337,
+                                        lineNumber: 359,
                                         columnNumber: 17
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2765,23 +2807,23 @@ function GHSScanner({ onResult }) {
                                         children: captureStatus
                                     }, void 0, false, {
                                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                        lineNumber: 338,
+                                        lineNumber: 360,
                                         columnNumber: 17
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                lineNumber: 328,
+                                lineNumber: 350,
                                 columnNumber: 15
                             }, this)
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                            lineNumber: 322,
+                            lineNumber: 344,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                        lineNumber: 320,
+                        lineNumber: 342,
                         columnNumber: 9
                     }, this),
                     !ready && !error && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2792,20 +2834,20 @@ function GHSScanner({ onResult }) {
                                 size: 16
                             }, void 0, false, {
                                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                                lineNumber: 346,
+                                lineNumber: 368,
                                 columnNumber: 13
                             }, this),
                             " Starting camera..."
                         ]
                     }, void 0, true, {
                         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                        lineNumber: 345,
+                        lineNumber: 367,
                         columnNumber: 11
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 280,
+                lineNumber: 302,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("canvas", {
@@ -2813,7 +2855,7 @@ function GHSScanner({ onResult }) {
                 className: "hidden"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 351,
+                lineNumber: 373,
                 columnNumber: 7
             }, this),
             error && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -2821,12 +2863,52 @@ function GHSScanner({ onResult }) {
                 children: error
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 354,
+                lineNumber: 376,
+                columnNumber: 9
+            }, this),
+            modelProgress !== null && !error && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                className: "mt-3",
+                children: [
+                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
+                        className: "text-[#1C1A16]/70 text-xs font-hand mb-1",
+                        children: [
+                            "Downloading detection model",
+                            modelProgress > 0 ? ` · ${modelProgress}%` : "…"
+                        ]
+                    }, void 0, true, {
+                        fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                        lineNumber: 381,
+                        columnNumber: 11
+                    }, this),
+                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                        className: "h-1.5 w-full rounded-full bg-[#1C1A16]/10 overflow-hidden",
+                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].div, {
+                            className: "h-full bg-[#B8481E]",
+                            animate: {
+                                width: `${Math.max(modelProgress, 4)}%`
+                            },
+                            transition: {
+                                ease: "easeOut"
+                            }
+                        }, void 0, false, {
+                            fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                            lineNumber: 385,
+                            columnNumber: 13
+                        }, this)
+                    }, void 0, false, {
+                        fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                        lineNumber: 384,
+                        columnNumber: 11
+                    }, this)
+                ]
+            }, void 0, true, {
+                fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                lineNumber: 380,
                 columnNumber: 9
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("button", {
                 onClick: handleCapture,
-                disabled: !ready || scanning,
+                disabled: !ready || scanning || modelProgress !== null,
                 className: "w-full mt-4 inline-flex items-center justify-center gap-2 rounded-md bg-[#1C1A16] text-[#F7F4EC] px-6 py-3.5 font-medium text-sm hover:bg-[#3A362E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors",
                 children: scanning ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                     children: [
@@ -2835,7 +2917,7 @@ function GHSScanner({ onResult }) {
                             size: 16
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                            lineNumber: 364,
+                            lineNumber: 401,
                             columnNumber: 13
                         }, this),
                         " ",
@@ -2843,7 +2925,23 @@ function GHSScanner({ onResult }) {
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                    lineNumber: 363,
+                    lineNumber: 400,
+                    columnNumber: 11
+                }, this) : modelProgress !== null ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
+                    children: [
+                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$loader$2d$circle$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Loader2$3e$__["Loader2"], {
+                            className: "animate-spin",
+                            size: 16
+                        }, void 0, false, {
+                            fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                            lineNumber: 405,
+                            columnNumber: 13
+                        }, this),
+                        " Loading model..."
+                    ]
+                }, void 0, true, {
+                    fileName: "[project]/frontend/src/components/GHSScanner.tsx",
+                    lineNumber: 404,
                     columnNumber: 11
                 }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                     children: [
@@ -2851,29 +2949,29 @@ function GHSScanner({ onResult }) {
                             size: 16
                         }, void 0, false, {
                             fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                            lineNumber: 368,
+                            lineNumber: 409,
                             columnNumber: 13
                         }, this),
                         " Scan product"
                     ]
                 }, void 0, true, {
                     fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                    lineNumber: 367,
+                    lineNumber: 408,
                     columnNumber: 11
                 }, this)
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 357,
+                lineNumber: 394,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-        lineNumber: 274,
+        lineNumber: 296,
         columnNumber: 5
     }, this);
 }
-_s(GHSScanner, "ovDmBuR69IilhW2jaKxdXL4hkBc=");
+_s(GHSScanner, "zO11RzgczY86ROwo+tpi8sxLnL4=");
 _c = GHSScanner;
 /** Hand-drawn corner brackets for the viewfinder, drawn as SVG ink strokes. */ function ScannerCorners() {
     const stroke = "#F7F4EC";
@@ -2891,7 +2989,7 @@ _c = GHSScanner;
                 vectorEffect: "non-scaling-stroke"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 385,
+                lineNumber: 426,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("path", {
@@ -2903,7 +3001,7 @@ _c = GHSScanner;
                 vectorEffect: "non-scaling-stroke"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 386,
+                lineNumber: 427,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("path", {
@@ -2915,7 +3013,7 @@ _c = GHSScanner;
                 vectorEffect: "non-scaling-stroke"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 387,
+                lineNumber: 428,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$frontend$2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("path", {
@@ -2927,13 +3025,13 @@ _c = GHSScanner;
                 vectorEffect: "non-scaling-stroke"
             }, void 0, false, {
                 fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-                lineNumber: 388,
+                lineNumber: 429,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/frontend/src/components/GHSScanner.tsx",
-        lineNumber: 380,
+        lineNumber: 421,
         columnNumber: 5
     }, this);
 }
@@ -4562,20 +4660,52 @@ const GHS_CLASSES = [
     "GHS_Symbol_HEALTH_HAZARD",
     "GHS_Symbol_SKULL_AND_CROSSBONES"
 ];
-const MODEL_URL = "/models/ghs-detector.onnx";
+const MODEL_URL = "/models/ghs-detector.int8.onnx";
 const INPUT_SIZE = 640;
 let sessionPromise = null;
-function getSession() {
+/**
+ * Fetches the model with byte-level progress reporting. The browser's own
+ * HTTP/service-worker cache still applies (see public/sw.js — it caches
+ * this response after the first successful fetch), so onProgress will
+ * usually fire once quickly on repeat visits instead of taking real time.
+ */ async function fetchModelWithProgress(url, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok || !res.body) {
+        throw new Error(`Failed to download detection model (HTTP ${res.status}).`);
+    }
+    const total = Number(res.headers.get("content-length") ?? 0);
+    const reader = res.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    for(;;){
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        onProgress?.({
+            loaded,
+            total
+        });
+    }
+    const buffer = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks){
+        buffer.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return buffer.buffer;
+}
+function getSession(onProgress) {
     if (!sessionPromise) {
         const ort = getOrt();
         ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/";
-        sessionPromise = ort.InferenceSession.create(MODEL_URL, {
-            executionProviders: [
-                "webgpu",
-                "wasm"
-            ],
-            graphOptimizationLevel: "all"
-        });
+        sessionPromise = fetchModelWithProgress(MODEL_URL, onProgress).then((buf)=>ort.InferenceSession.create(new Uint8Array(buf), {
+                executionProviders: [
+                    "webgpu",
+                    "wasm"
+                ],
+                graphOptimizationLevel: "all"
+            }));
     }
     // TypeScript now knows sessionPromise is not null here
     return sessionPromise;

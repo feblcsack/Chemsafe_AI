@@ -21,6 +21,7 @@ export default function GHSScanner({ onResult }: Props) {
   const animationFrameRef = useRef<number | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [modelProgress, setModelProgress] = useState<number | null>(0); // 0-100, null once loaded
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [liveDetections, setLiveDetections] = useState<Detection[]>([]);
@@ -38,16 +39,6 @@ export default function GHSScanner({ onResult }: Props) {
     ? { facingMode: "environment", width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 15, max: 24 } }
     : { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } };
 
-  // Kick off the ONNX model download + session compile as soon as this
-  // component mounts, in parallel with the camera permission prompt below
-  // — instead of waiting until the user's first scan attempt to start a
-  // ~12MB download. getSession() caches its promise internally, so this is
-  // a no-op if it's already loading/loaded. Errors are swallowed here on
-  // purpose: the real detectGHS() call later still surfaces them normally.
-  useEffect(() => {
-    getSession().catch(() => {});
-  }, []);
-
   useEffect(() => {
     let stream: MediaStream;
     (async () => {
@@ -64,6 +55,27 @@ export default function GHSScanner({ onResult }: Props) {
       }
     })();
     return () => stream?.getTracks().forEach((t) => t.stop());
+  }, []);
+
+  // Kick off the ~12MB GHS model download in parallel with camera setup, so
+  // it's ready (or close to it) by the time the user wants to scan. Without
+  // this, the model silently downloads on the first preview tick with no
+  // feedback — this surfaces that as a progress bar instead.
+  useEffect(() => {
+    let cancelled = false;
+    getSession(({ loaded, total }) => {
+      if (cancelled) return;
+      setModelProgress(total > 0 ? Math.round((loaded / total) * 100) : null);
+    })
+      .then(() => {
+        if (!cancelled) setModelProgress(null);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Couldn't load the detection model. Check your connection and reload.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -364,14 +376,33 @@ export default function GHSScanner({ onResult }: Props) {
         <p className="text-[#B8481E] text-sm mt-2 font-hand">{error}</p>
       )}
 
+      {modelProgress !== null && !error && (
+        <div className="mt-3">
+          <p className="text-[#1C1A16]/70 text-xs font-hand mb-1">
+            Downloading detection model{modelProgress > 0 ? ` · ${modelProgress}%` : "…"}
+          </p>
+          <div className="h-1.5 w-full rounded-full bg-[#1C1A16]/10 overflow-hidden">
+            <motion.div
+              className="h-full bg-[#B8481E]"
+              animate={{ width: `${Math.max(modelProgress, 4)}%` }}
+              transition={{ ease: "easeOut" }}
+            />
+          </div>
+        </div>
+      )}
+
       <button
         onClick={handleCapture}
-        disabled={!ready || scanning}
+        disabled={!ready || scanning || modelProgress !== null}
         className="w-full mt-4 inline-flex items-center justify-center gap-2 rounded-md bg-[#1C1A16] text-[#F7F4EC] px-6 py-3.5 font-medium text-sm hover:bg-[#3A362E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {scanning ? (
           <>
             <Loader2 className="animate-spin" size={16} /> {captureStatus || "Analyzing..."}
+          </>
+        ) : modelProgress !== null ? (
+          <>
+            <Loader2 className="animate-spin" size={16} /> Loading model...
           </>
         ) : (
           <>

@@ -53,21 +53,72 @@ export interface Detection {
   box: [number, number, number, number]; // x1,y1,x2,y2 in ORIGINAL image pixels
 }
 
-const MODEL_URL = "/models/ghs-detector.onnx";
+const MODEL_URL = "/models/ghs-detector.int8.onnx";
 const INPUT_SIZE = 640;
+
+export interface ModelLoadProgress {
+  loaded: number; // bytes received so far
+  total: number;  // total bytes (0 if server didn't send Content-Length)
+}
 
 let sessionPromise: Promise<OrtTypes.InferenceSession> | null = null;
 
-/** Loads (and caches) the inference session. Call once, reuse across scans. */
-export function getSession(): Promise<OrtTypes.InferenceSession> {
+/**
+ * Fetches the model with byte-level progress reporting. The browser's own
+ * HTTP/service-worker cache still applies (see public/sw.js — it caches
+ * this response after the first successful fetch), so onProgress will
+ * usually fire once quickly on repeat visits instead of taking real time.
+ */
+async function fetchModelWithProgress(
+  url: string,
+  onProgress?: (p: ModelLoadProgress) => void
+): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok || !res.body) {
+    throw new Error(`Failed to download detection model (HTTP ${res.status}).`);
+  }
+
+  const total = Number(res.headers.get("content-length") ?? 0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onProgress?.({ loaded, total });
+  }
+
+  const buffer = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    buffer.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return buffer.buffer;
+}
+
+/**
+ * Loads (and caches) the inference session. Call once, reuse across scans.
+ * Pass onProgress to drive a loading indicator on first download — this is
+ * the only way to observe download progress, since InferenceSession.create()
+ * given a bare URL performs the fetch internally with no progress hook.
+ */
+export function getSession(
+  onProgress?: (p: ModelLoadProgress) => void
+): Promise<OrtTypes.InferenceSession> {
   if (!sessionPromise) {
     const ort = getOrt();
     ort.env.wasm.wasmPaths =
       "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/";
-    sessionPromise = ort.InferenceSession.create(MODEL_URL, {
-      executionProviders: ["webgpu", "wasm"], // tries WebGPU first, falls back to WASM
-      graphOptimizationLevel: "all",
-    });
+    sessionPromise = fetchModelWithProgress(MODEL_URL, onProgress).then((buf) =>
+      ort.InferenceSession.create(new Uint8Array(buf), {
+        executionProviders: ["webgpu", "wasm"], // tries WebGPU first, falls back to WASM
+        graphOptimizationLevel: "all",
+      })
+    );
   }
   // TypeScript now knows sessionPromise is not null here
   return sessionPromise as Promise<OrtTypes.InferenceSession>;
