@@ -3,7 +3,6 @@
 import { useRef, useState, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { detectGHS, getSession, type Detection } from "@/lib/onnx/inference";
-import { extractText } from "@/lib/ocr/extractText";
 import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle2, ScanSearch } from "lucide-react";
 
@@ -215,8 +214,8 @@ export default function GHSScanner({ onResult }: Props) {
   }, [ready, liveDetections]);
 
   const handleCapture = async () => {
-    if (!videoRef.current || !canvasRef.current) {
-      console.warn("Cannot capture: video or canvas not ready");
+    if (!videoRef.current) {
+      console.warn("Cannot capture: video not ready");
       return;
     }
 
@@ -225,7 +224,7 @@ export default function GHSScanner({ onResult }: Props) {
     setError(null);
     captureInProgressRef.current = true;
     setCaptureSuccess(false);
-    setCaptureStatus("Mendeteksi pictogram...");
+    setCaptureStatus("Scanning for pictograms…");
 
     // Add timeout protection
     const timeoutId = setTimeout(() => {
@@ -243,6 +242,10 @@ export default function GHSScanner({ onResult }: Props) {
       const detections = await detectGHS(videoRef.current, { confidenceThreshold: 0.35 });
       console.log("Detections found:", detections.length, detections);
 
+      // No OCR step: on-device pictogram detection is what's actually
+      // reliable here, and reading label text back out of the frame added
+      // 1-3s of latency for text the rest of the app doesn't need to
+      // function — the hazard lookup runs entirely off the GHS classes.
       setLiveDetections(detections);
       setCaptureSuccess(true);
       setCaptureStatus(
@@ -255,23 +258,13 @@ export default function GHSScanner({ onResult }: Props) {
         window.clearTimeout(successTimeoutRef.current);
       }
 
+      // Brief pause so the success animation actually reads before we hand
+      // off — this is the only intentional delay left in the flow.
       await new Promise<void>((resolve) => {
-        successTimeoutRef.current = window.setTimeout(resolve, 650);
+        successTimeoutRef.current = window.setTimeout(resolve, 550);
       });
 
-      console.log("Running OCR...");
-      setCaptureStatus("Membaca teks...");
-
-      const canvas = canvasRef.current;
-      canvas.width = videoRef.current.videoWidth;
-      canvas.height = videoRef.current.videoHeight;
-      canvas.getContext("2d")!.drawImage(videoRef.current, 0, 0);
-
-      const ocr = await extractText(canvas);
-      console.log("OCR result:", ocr);
-
-      console.log("Calling onResult callback...");
-      void Promise.resolve(onResult(detections, ocr.text, ocr.confidence)).catch((err) => {
+      void Promise.resolve(onResult(detections, "", 0)).catch((err) => {
         console.error("Scan result handler failed:", err);
       });
       console.log("Capture completed successfully");
@@ -353,8 +346,32 @@ export default function GHSScanner({ onResult }: Props) {
                 transition={{ duration: 0.45, ease: "easeOut" }}
                 className="relative text-center px-5"
               >
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-[#F7F4EC]/60 bg-[#3D6B4F]/20">
-                  <CheckCircle2 className="text-[#7CB98E]" size={28} />
+                {/* radiating rings behind the checkmark, ink-on-paper style
+                    rather than a generic confetti burst */}
+                <div className="relative mx-auto mb-4 h-16 w-16">
+                  {[0, 1].map((ring) => (
+                    <motion.span
+                      key={ring}
+                      initial={{ scale: 0.9, opacity: 0.5 }}
+                      animate={{ scale: 1.9, opacity: 0 }}
+                      transition={{
+                        duration: 1.1,
+                        delay: ring * 0.28,
+                        ease: "easeOut",
+                        repeat: Infinity,
+                        repeatDelay: 0.3,
+                      }}
+                      className="absolute inset-0 rounded-full border-2 border-[#7CB98E]"
+                    />
+                  ))}
+                  <motion.div
+                    initial={{ rotate: -20 }}
+                    animate={{ rotate: 0 }}
+                    transition={{ type: "spring", stiffness: 260, damping: 14, delay: 0.05 }}
+                    className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-[#F7F4EC]/60 bg-[#3D6B4F]/20"
+                  >
+                    <CheckCircle2 className="text-[#7CB98E]" size={28} />
+                  </motion.div>
                 </div>
                 <p className="font-display text-base font-bold text-[#F7F4EC]">Pictogram detected</p>
                 <p className="mt-1 text-sm text-[#F7F4EC]/70 font-hand">{captureStatus}</p>

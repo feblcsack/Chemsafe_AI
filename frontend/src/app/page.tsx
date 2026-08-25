@@ -11,14 +11,12 @@ import {
   QrCode,
   Camera,
   Shield,
-  AlertTriangle,
-  Flame,
-  Zap,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   PenLine,
 } from "lucide-react";
+import { GHS_CLASSES } from "@/lib/ghs";
 
 /* ---------------------------------------------------------
    Design notes (kept here on purpose, not decoration):
@@ -88,13 +86,9 @@ const gameplayLoop = [
   },
 ];
 
-const hazardClasses = [
-  { name: "Flammable", icon: Flame, tone: "text-[#B8481E]" },
-  { name: "Oxidizing", icon: Zap, tone: "text-[#B8481E]" },
-  { name: "Explosive", icon: AlertTriangle, tone: "text-[#B8481E]" },
-  { name: "Corrosive", icon: Shield, tone: "text-[#3D6B4F]" },
-  { name: "Toxic", icon: AlertTriangle, tone: "text-[#B8481E]" },
-];
+// All nine GHS pictogram classes, pulled from the shared reference data so
+// the icon/H-code/signal word here always match what the scanner reports.
+const hazardClasses = GHS_CLASSES;
 
 const faqs = [
   {
@@ -302,29 +296,65 @@ export default function Home() {
             what it recognizes
           </p>
           <h2 className="font-display font-semibold text-3xl md:text-4xl mb-4 max-w-xl">
-            The nine hazard classes, explained plainly
+            All nine GHS hazard classes, explained plainly
           </h2>
           <p className="text-[#5B5548] text-base max-w-xl mb-12">
-            Each pictogram maps to a hazard class. Scan one, and Hazmon
-            tells you which class it belongs to and what precaution it
-            calls for — shown here are five of the most common on job sites.
+            Every pictogram in the Globally Harmonized System maps to a
+            hazard class, a signal word, and a specific precaution. Hazmon
+            recognizes all nine — here's what each one actually means.
           </p>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {hazardClasses.map((h, i) => {
               const Icon = h.icon;
-              const rotations = ["-rotate-1", "rotate-1", "-rotate-2", "rotate-2", "-rotate-1"];
+              const rotations = ["-rotate-1", "rotate-1", "-rotate-[0.5deg]"];
+              const isDanger = h.signalWord === "Danger";
               return (
                 <motion.div
-                  key={h.name}
-                  initial={{ opacity: 0, scale: 0.94 }}
+                  key={h.category}
+                  initial={{ opacity: 0, scale: 0.96 }}
                   whileInView={{ opacity: 1, scale: 1 }}
                   viewport={{ once: true }}
-                  transition={{ duration: 0.35, delay: i * 0.06 }}
+                  transition={{ duration: 0.35, delay: i * 0.05 }}
                   className={`border border-dashed border-[#1C1A16]/30 rounded-sm p-4 bg-[#FBF9F3] ${rotations[i % rotations.length]}`}
                 >
-                  <Icon size={22} strokeWidth={1.5} className={h.tone} />
-                  <p className="font-hand text-base mt-3">{h.name}</p>
+                  <div className="flex items-start justify-between mb-3">
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center border-2 border-dashed flex-shrink-0"
+                      style={{
+                        borderColor: isDanger ? "#B8481E" : "#1C1A16",
+                        backgroundColor: isDanger ? "#B8481E12" : "#1C1A1608",
+                      }}
+                    >
+                      <Icon
+                        size={19}
+                        strokeWidth={1.6}
+                        className={isDanger ? "text-[#B8481E]" : "text-[#1C1A16]/70"}
+                      />
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 flex-shrink-0 ${
+                        isDanger
+                          ? "bg-[#B8481E] text-[#F7F4EC]"
+                          : "border border-[#1C1A16]/40 text-[#5B5548]"
+                      }`}
+                    >
+                      {h.signalWord}
+                    </span>
+                  </div>
+
+                  <p className="font-hand text-[#B8481E] text-xs mb-0.5">
+                    {h.pictogramCode}
+                  </p>
+                  <h3 className="font-display font-semibold text-base mb-1.5">
+                    {h.title}
+                  </h3>
+                  <p className="text-xs text-[#5B5548] leading-relaxed mb-2">
+                    {h.plainMeaning}
+                  </p>
+                  <p className="text-[10px] text-[#1C1A16]/50 font-mono border-t border-dashed border-[#1C1A16]/15 pt-2">
+                    {h.hCode} — {h.hStatement}
+                  </p>
                 </motion.div>
               );
             })}

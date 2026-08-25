@@ -100,6 +100,15 @@ async def monitor_camera_station(station_id: str, camera_url: str, zone_id: str)
     reader = CameraStreamReader(camera_url)
     last_compliance_check = 0
     last_compliance_status: Optional[dict] = None
+    # Debounce buffer: hold the last few raw detection cycles per violation
+    # class and only report/log a violation once it shows up in a majority
+    # of them. This is what actually fixes "text says gloves violation but
+    # there's no box" for the common case — a single frame where the model
+    # briefly fails to detect "Gloves" (motion blur, low quant-model
+    # confidence, hand partly out of frame) no longer flips the status.
+    VIOLATION_DEBOUNCE_WINDOW = 3
+    VIOLATION_DEBOUNCE_MIN_HITS = 2
+    recent_violation_sets: list[set] = []
     
     # Get zone requirements
     zone_required_ppe = []
@@ -121,24 +130,24 @@ async def monitor_camera_station(station_id: str, camera_url: str, zone_id: str)
                 continue
             
             now = time.time()
-            
-            # Only run detection at configured interval
-            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
-                await asyncio.sleep(0.2)  # Shorter sleep for faster loop iteration
-                continue
-            
-            last_compliance_check = now
-            
-            # Convert frame to JPEG bytes for PPE engine
-            # Use adaptive quality: lower quality = faster encoding
+
+            # Publish every captured frame for the MJPEG viewer immediately —
+            # this must NOT wait on the detection cadence below. Encoding a
+            # frame is cheap (~1-3ms); running the model on it is what's
+            # expensive, so only that part gets throttled.
             encode_quality = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))  # 75 is good balance
             _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, encode_quality])
             frame_bytes = buffer.tobytes()
-            
-            # Store frame bytes for MJPEG streaming
             _active_monitors[station_id]['last_frame_bytes'] = frame_bytes
             _active_monitors[station_id]['last_frame_time'] = now
-            
+
+            # Only run the (expensive) PPE model at the configured interval
+            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
+                await asyncio.sleep(0.03)  # ~30fps cap on frame publishing, not detection
+                continue
+
+            last_compliance_check = now
+
             # Run PPE detection
             result = await asyncio.to_thread(
                 ppe_engine.detect, 
@@ -147,6 +156,21 @@ async def monitor_camera_station(station_id: str, camera_url: str, zone_id: str)
                 zone_required_ppe
             )
             
+            # Debounce: only trust a violation once it appears in a majority
+            # of the last few detection cycles.
+            recent_violation_sets.append(set(result['violations']))
+            if len(recent_violation_sets) > VIOLATION_DEBOUNCE_WINDOW:
+                recent_violation_sets.pop(0)
+            vote_counts: Dict[str, int] = {}
+            for vset in recent_violation_sets:
+                for v in vset:
+                    vote_counts[v] = vote_counts.get(v, 0) + 1
+            debounced_violations = [
+                v for v, hits in vote_counts.items() if hits >= VIOLATION_DEBOUNCE_MIN_HITS
+            ]
+            result['violations'] = debounced_violations
+            result['compliant'] = len(debounced_violations) == 0
+
             # Store latest detection result
             _active_monitors[station_id]['last_detection'] = {
                 'timestamp': datetime.now().isoformat(),

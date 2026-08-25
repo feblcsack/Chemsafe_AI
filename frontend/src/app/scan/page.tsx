@@ -10,6 +10,7 @@ import CombinationAlert from "@/components/CombinationAlert";
 import QuickActionButtons, { householdQuickActions } from "@/components/QuickActionButtons";
 import { householdHazmonService } from "@/lib/hazmonService.household";
 import { GHSCategory, HazmonCard, CombinationAlert as CombinationAlertType } from "@/types/hazmon";
+import { getGHSByCategory, getGHSByClass } from "@/lib/ghs";
 import type { Detection } from "@/lib/onnx/inference";
 import {
   ArrowLeft,
@@ -92,52 +93,21 @@ export default function ScanPage() {
   const [combinationAlert, setCombinationAlert] = useState<CombinationAlertType | null>(null);
   const [hazdexStats, setHazdexStats] = useState(householdHazmonService.getHazdexStats());
 
-  // Map GHS class to category
+  // Map GHS class to category (backed by the shared GHS reference data)
   function mapGHSToCategory(ghsClass: string): GHSCategory | null {
-    const mapping: Record<string, GHSCategory> = {
-      'GHS_Symbol_FLAME': 'flammable',
-      'GHS_Symbol_FLAME_OVER_CIRCLE': 'oxidizing',
-      'GHS_Symbol_EXPLODING_BOMB': 'explosive',
-      'GHS_Symbol_CORROSION': 'corrosive',
-      'GHS_Symbol_SKULL_AND_CROSSBONES': 'acute-toxic',
-      'GHS_Symbol_HEALTH_HAZARD': 'health-hazard',
-      'GHS_Symbol_EXCLAMATION_MARK': 'irritant',
-      'GHS_Symbol_ENVIRONMENT': 'environment',
-      'GHS_Symbol_GAS_CYLINDER': 'compressed-gas',
-    };
-    return mapping[ghsClass] || null;
+    return getGHSByClass(ghsClass)?.category ?? null;
   }
 
-  // Get GHS fact
+  // Get GHS fact — sourced from the shared GHS reference data so the
+  // wording matches the landing page and stays in English everywhere.
   function getGHSFact(category: GHSCategory): string {
-    const facts: Record<GHSCategory, string> = {
-      'flammable': 'H225: Cairan dan uap sangat mudah terbakar. Dapat menyebabkan kebakaran jika terkena panas, percikan, atau api.',
-      'oxidizing': 'H272: Dapat mempercepat atau menyebabkan kebakaran. Oksidator kuat dapat bereaksi hebat dengan bahan organik.',
-      'explosive': 'H201: Bahan peledak tidak stabil. Sensitif terhadap benturan, gesekan, api, atau pemanasan.',
-      'corrosive': 'H314: Menyebabkan luka bakar kulit parah dan kerusakan mata. Korosif pada logam.',
-      'acute-toxic': 'H300/H310/H330: Fatal jika tertelan, terkena kulit, atau terhirup. Racun akut yang sangat berbahaya.',
-      'health-hazard': 'H350/H360/H370: Dapat menyebabkan kanker, merusak kesuburan atau janin, atau menyebabkan kerusakan organ.',
-      'irritant': 'H315/H319/H335: Menyebabkan iritasi kulit, mata parah, atau saluran pernapasan.',
-      'environment': 'H400/H410: Sangat beracun bagi kehidupan akuatik dengan efek jangka panjang.',
-      'compressed-gas': 'H280/H281: Gas di bawah tekanan. Dapat meledak jika dipanaskan.',
-    };
-    return facts[category];
+    const info = getGHSByCategory(category);
+    return info ? `${info.hCode}: ${info.hStatement}` : "Hazard details unavailable.";
   }
 
   // Get safety recommendation
   function getSafetyRec(category: GHSCategory): string {
-    const recs: Record<GHSCategory, string> = {
-      'flammable': 'P210: Jauhkan dari panas, percikan, api. Gunakan sarung tangan nitrile, kacamata safety.',
-      'oxidizing': 'P220: Jauhkan dari bahan mudah terbakar. Gunakan sarung tangan neoprene, face shield.',
-      'explosive': 'P250: Hindari gesekan, benturan. Hanya personel terlatih. Simpan di tempat sejuk.',
-      'corrosive': 'P260/P280: Jangan hirup uap. Gunakan sarung tangan neoprene, face shield, apron tahan asam.',
-      'acute-toxic': 'P264/P270/P271: Cuci tangan, jangan makan/minum saat menggunakan. Gunakan respirator, sarung tangan ganda.',
-      'health-hazard': 'P201/P281/P308: Dapatkan instruksi khusus. Gunakan APD sesuai. Jika terpajan, hubungi dokter.',
-      'irritant': 'P264/P280/P302: Cuci tangan. Gunakan sarung tangan, kacamata. Jika terkena kulit, cuci dengan banyak air.',
-      'environment': 'P273/P391/P501: Hindari pelepasan ke lingkungan. Kumpulkan tumpahan. Buang sesuai regulasi B3.',
-      'compressed-gas': 'P410/P403: Lindungi dari panas. Simpan di tempat berventilasi. Gunakan kacamata safety.',
-    };
-    return recs[category];
+    return getGHSByCategory(category)?.ppeRecommendation ?? "Follow standard PPE precautions for this hazard class.";
   }
 
   async function handleResult(dets: Detection[], text: string, conf: number) {
@@ -386,7 +356,7 @@ export default function ScanPage() {
           >
             <div className="inline-flex items-center justify-center gap-2 text-[#5B5548] font-hand text-base">
               <Loader2 className="animate-spin" size={18} />
-              <span>reading the label…</span>
+              <span>looking up hazard details…</span>
             </div>
           </motion.div>
         )}

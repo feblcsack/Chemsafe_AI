@@ -3,20 +3,13 @@
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HazmonCard, HAZMON_TOTAL, getWeaknessFor } from '@/types/hazmon';
+import { HazmonCard, HAZMON_TOTAL, getWeaknessFor, type GHSCategory } from '@/types/hazmon';
+import { getGHSByCategory } from '@/lib/ghs';
 import HazmonImageUploader from '@/components/HazmonImageUploader';
 import {
   X,
   Shield,
-  AlertTriangle,
-  Flame,
-  Droplet,
-  Wind,
-  Skull,
-  CircleDot,
-  Eye,
   ScanLine,
-  Waves,
   ShieldCheck,
   DoorOpen,
   Sparkles,
@@ -32,19 +25,10 @@ interface HazmonCardRevealProps {
   allowImageUpload?: boolean;
 }
 
-const getHazmonIcon = (category: string) => {
-  const iconMap: Record<string, any> = {
-    'flammable': Flame,
-    'oxidizing': AlertTriangle,
-    'explosive': AlertTriangle,
-    'corrosive': Droplet,
-    'acute-toxic': Skull,
-    'health-hazard': CircleDot,
-    'irritant': Eye,
-    'environment': Waves,
-    'compressed-gas': Wind,
-  };
-  return iconMap[category] || ScanLine;
+// Distinct, literal icon per GHS class (bomb, skull, fish, cylinder…) instead
+// of recycling the same triangle/circle glyphs across every category.
+const getHazmonIcon = (category: GHSCategory | string) => {
+  return getGHSByCategory(category as GHSCategory)?.icon ?? ScanLine;
 };
 
 const RARITY_LABEL: Record<HazmonCard['rarity'], string> = {
@@ -89,7 +73,7 @@ export default function HazmonCardReveal({
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.96, opacity: 0 }}
           transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-          className="relative w-[92vw] max-w-[380px] max-h-[90vh] mx-auto flex flex-col"
+          className="relative w-[92vw] max-w-[360px] max-h-[85vh] mx-auto flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
           {isNew && (
@@ -97,10 +81,10 @@ export default function HazmonCardReveal({
               initial={{ scale: 0, rotate: -8 }}
               animate={{ scale: 1, rotate: -3 }}
               transition={{ delay: 0.2, type: 'spring', damping: 15 }}
-              className="absolute -top-4 left-1/2 -translate-x-1/2 z-20"
+              className="absolute -top-4 left-1/2 -translate-x-1/2 z-20 max-w-[90%]"
             >
-              <span className="inline-flex items-center gap-1.5 bg-[#B8481E] text-[#F7F4EC] px-4 py-1.5 font-hand text-base rounded-full shadow-md whitespace-nowrap border-2 border-[#F7F4EC]/20">
-                <Sparkles size={14} />
+              <span className="inline-flex items-center gap-1.5 bg-[#B8481E] text-[#F7F4EC] px-3.5 py-1.5 font-hand text-sm rounded-full shadow-md whitespace-nowrap border-2 border-[#F7F4EC]/20">
+                <Sparkles size={13} className="flex-shrink-0" />
                 new entry in the log
               </span>
             </motion.div>
@@ -109,33 +93,36 @@ export default function HazmonCardReveal({
           <div className="relative rounded-sm bg-[#F7F4EC] text-[#1C1A16] overflow-hidden border-[3px] border-dashed border-[#1C1A16]/60 flex flex-col h-full min-h-0 shadow-xl">
             <button
               onClick={onClose}
-              className="absolute top-3 right-3 z-20 bg-[#F7F4EC] hover:bg-[#EFEADA] rounded-full p-2 transition-colors border border-[#1C1A16]/20"
+              aria-label="Close"
+              className="absolute top-2.5 right-2.5 z-30 bg-[#F7F4EC] hover:bg-[#EFEADA] rounded-full p-1.5 transition-colors border border-[#1C1A16]/25 shadow-sm"
             >
-              <X className="w-4 h-4 text-[#1C1A16]" />
+              <X className="w-3.5 h-3.5 text-[#1C1A16]" />
             </button>
 
             <div className="overflow-y-auto flex-1 flex flex-col [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {/* Header — logbook entry style */}
-              <div className="flex items-start justify-between px-5 pt-5 pb-2 flex-shrink-0">
-                <div className="min-w-0 pr-8">
+              {/* Header — logbook entry style. pr-11 reserves room for the
+                  absolutely-positioned close button so the type icon never
+                  sits underneath it. */}
+              <div className="flex items-start justify-between gap-2 pl-5 pr-11 pt-5 pb-2 flex-shrink-0">
+                <div className="min-w-0">
                   <p className="font-hand text-[#B8481E] text-sm mb-0.5">
                     specimen n&deg;{String(dexNumber).padStart(2, '0')} / {HAZMON_TOTAL}
                   </p>
-                  <h3 className="font-display text-xl sm:text-2xl font-bold leading-tight truncate">
+                  <h3 className="font-display text-lg sm:text-xl font-bold leading-tight truncate">
                     {hazmonCard.name}
                   </h3>
-                  <p className="text-xs text-[#5B5548] mt-1">{hazmonCard.subtitle}</p>
+                  <p className="text-xs text-[#5B5548] mt-1 truncate">{hazmonCard.subtitle}</p>
                 </div>
                 <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center border-2 border-dashed flex-shrink-0"
+                  className="w-9 h-9 rounded-full flex items-center justify-center border-2 border-dashed flex-shrink-0"
                   style={{ borderColor: hazmonCard.primaryColor, backgroundColor: `${hazmonCard.primaryColor}15` }}
                 >
-                  <HazmonIcon className="w-4.5 h-4.5" style={{ color: hazmonCard.primaryColor }} strokeWidth={1.75} />
+                  <HazmonIcon className="w-4 h-4" style={{ color: hazmonCard.primaryColor }} strokeWidth={1.75} />
                 </div>
               </div>
 
               {/* Art panel — flat, no holo, feels like a pressed specimen */}
-              <div className="relative h-40 sm:h-44 mx-4 rounded-sm overflow-hidden border border-dashed border-[#1C1A16]/30 flex items-center justify-center flex-shrink-0 bg-[#FBF9F3]">
+              <div className="relative h-32 sm:h-40 mx-4 rounded-sm overflow-hidden border border-dashed border-[#1C1A16]/30 flex items-center justify-center flex-shrink-0 bg-[#FBF9F3]">
                 {artworkSrc && !imageError ? (
                   <img
                     src={artworkSrc}

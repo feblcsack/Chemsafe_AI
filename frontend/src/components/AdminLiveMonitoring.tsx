@@ -339,7 +339,6 @@ export default function AdminLiveMonitoring() {
 
     setSendingAlert(true);
     try {
-      const context = await resolveCurrentUserContext();
       const worker = activeWorkers.find(w => w.worker_id === selectedWorker);
 
       const body = {
@@ -347,19 +346,26 @@ export default function AdminLiveMonitoring() {
         zone_id:    worker?.zone_id ?? null,
         message:    alertMessage.trim(),
         alert_type: alertType,
-        sent_by:    context.user?.id ?? null,
       };
 
-      // Primary path: backend service-role insert (bypasses client RLS)
+      // Primary path: backend service-role insert (bypasses client RLS).
+      // The backend now derives the sender from this token instead of a
+      // client-supplied field, so it has to be attached here.
       const apiUrl = process.env.NEXT_PUBLIC_API_URL;
       let succeeded = false;
       let errorDetail = "";
 
-      if (apiUrl) {
+      const supabaseAuth = createClient();
+      const { data: { session } } = await supabaseAuth.auth.getSession();
+
+      if (apiUrl && session?.access_token) {
         try {
           const res = await fetch(`${apiUrl}/alerts`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${session.access_token}`,
+            },
             body: JSON.stringify(body),
           });
 

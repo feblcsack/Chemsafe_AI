@@ -61,9 +61,21 @@ def get_org_analytics(org_id: str):
         .data
     )
     compliance_rate = None
+    total_violations = 0
     if ppe_events:
         compliant = sum(1 for e in ppe_events if e["compliance_status"] == "compliant")
         compliance_rate = round(compliant / len(ppe_events) * 100, 1)
+        # NOTE: ppe_events only gets a row written on a compliant<->violation
+        # state TRANSITION (see camera_monitor.py / ppe_stream.py), not every
+        # frame — this is intentional, otherwise the table grows unbounded at
+        # ~1 row/sec/worker. So this count is the number of distinct violation
+        # *incidents* (times someone went out of compliance), not frame count,
+        # which is the right thing to show as "how many times a violation
+        # happened". Previously this number existed nowhere: no endpoint
+        # queried it and nothing in the frontend rendered it, which is why
+        # the dashboard always showed 0 regardless of how many violations
+        # actually occurred.
+        total_violations = sum(1 for e in ppe_events if e["compliance_status"] == "violation")
 
     return {
         "total_zones": len(zone_ids),
@@ -71,6 +83,7 @@ def get_org_analytics(org_id: str):
         "most_common_hazard": hazard_counter.most_common(1)[0][0] if hazard_counter else None,
         "hazard_breakdown": dict(hazard_counter),
         "ppe_compliance_rate": compliance_rate,
+        "total_violations": total_violations,
     }
 
 

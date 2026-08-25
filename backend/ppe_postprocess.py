@@ -124,15 +124,29 @@ def postprocess(raw_output: np.ndarray, scale: float, pad_x: int, pad_y: int,
         for i in keep
     ]
 
+    # Class names in the model are singular except goggles: f"no_{expected_class.lower()}"
+    # produces "no_goggles" (plural), which never matches CLASS_NAMES ("no_goggle"), so
+    # goggle violations were silently dropped whenever this shared module was used
+    # (i.e. the OpenVINO engine path). Map explicitly instead of relying on the
+    # singular/plural convention holding for every class.
+    VIOLATION_NAME_OVERRIDES = {"Goggles": "no_goggle"}
+
     violations = []
     if required_ppe:
         detected_classes = {d["class"] for d in detections}
         for required in required_ppe:
             expected_class = PPE_MAPPING.get(required.lower())
             if expected_class and expected_class not in detected_classes:
-                violation_class = f"no_{expected_class.lower()}"
+                violation_class = VIOLATION_NAME_OVERRIDES.get(
+                    expected_class, f"no_{expected_class.lower()}"
+                )
                 if violation_class in CLASS_NAMES:
                     violations.append(violation_class)
+                elif expected_class == "Vest":
+                    # No "no_vest" class exists in this model at all — a missing
+                    # vest can never be flagged until the model is retrained with
+                    # that class. Not something postprocessing can fix.
+                    pass
     else:
         violations = [d["class"] for d in detections if d["class"] in VIOLATION_CLASSES]
 

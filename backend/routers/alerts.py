@@ -7,10 +7,12 @@ JWT doesn't satisfy the `sent_by` policy check.  The caller still
 passes their own user ID for `sent_by`; we just execute it with
 elevated credentials so the insert is never silently dropped.
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 import os
 from supabase import create_client, Client
+
+from auth import require_admin, AuthedUser
 
 router = APIRouter()
 
@@ -28,16 +30,19 @@ class AlertPayload(BaseModel):
     zone_id: str | None = None
     message: str
     alert_type: str = "warning"   # "info" | "warning" | "danger"
-    sent_by: str | None = None
+    # sent_by is no longer accepted from the client — see require_admin below.
 
 
 @router.post("")
-async def send_alert(payload: AlertPayload):
+async def send_alert(payload: AlertPayload, admin: AuthedUser = Depends(require_admin)):
     """
     Insert a safety alert for a worker.
 
     Uses the Supabase service-role key so the insert succeeds regardless
-    of client-side RLS policies on the `worker_alerts` table.
+    of client-side RLS policies on the `worker_alerts` table. `sent_by` is
+    taken from the verified admin session, never from the request body —
+    previously any caller could set sent_by to any value and the alert
+    would look like it came from that admin.
     """
     if not supabase:
         raise HTTPException(status_code=500, detail="Database not configured")
@@ -58,7 +63,7 @@ async def send_alert(payload: AlertPayload):
             "zone_id":    payload.zone_id,
             "message":    payload.message.strip(),
             "alert_type": payload.alert_type,
-            "sent_by":    payload.sent_by,
+            "sent_by":    admin.id,
         }).execute()
 
         if not result.data:

@@ -42,6 +42,7 @@ interface Analytics {
   most_common_hazard: string | null;
   hazard_breakdown: Record<string, number>;
   ppe_compliance_rate: number | null;
+  total_violations: number;
 }
 
 export default function AdminDashboard() {
@@ -63,7 +64,9 @@ export default function AdminDashboard() {
       )
       .on('postgres_changes',
         { event: '*', schema: 'public', table: 'ppe_events' },
-        () => {} // PPE events are handled by AdminPPEStatusCard
+        // Per-worker live status is handled by AdminPPEStatusCard; this just
+        // keeps the aggregate stat cards (e.g. total violations) in sync.
+        () => loadDashboardData()
       )
       .subscribe();
 
@@ -176,6 +179,11 @@ export default function AdminDashboard() {
                   label="Total assessments"
                   value={analytics.total_scans}
                   sublabel="GHS scans by admins"
+                />
+                <StatCard
+                  label="PPE violations"
+                  value={analytics.total_violations}
+                  sublabel="Incidents (compliant → violation)"
                 />
                 <StatCard
                   label="Most common hazard"

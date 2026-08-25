@@ -2,27 +2,18 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { useState } from "react";
-import { 
-  AlertTriangle, 
-  Shield, 
-  Info, 
-  ExternalLink, 
+import {
+  Shield,
+  ExternalLink,
   ChevronDown,
-  Lightbulb,
-  Activity,
-  Flame,
-  Skull,
-  Droplet,
-  Wind,
-  Zap,
-  Package,
-  TrendingUp,
-  Sparkles,
-  CheckCircle
+  PhoneCall,
+  CheckCircle2,
+  FlaskConical,
+  Leaf,
+  ClipboardList,
+  Gauge,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { getGHSByClass } from "@/lib/ghs";
 import type { Detection } from "@/lib/onnx/inference";
 
 interface HazardInfo {
@@ -38,19 +29,11 @@ interface Props {
   pubchemData?: any;
 }
 
-const HAZARD_ICONS: Record<string, any> = {
-  SKULL_AND_CROSSBONES: Skull,
-  FLAME: Flame,
-  CORROSION: Droplet,
-  HEALTH_HAZARD: Activity,
-  EXCLAMATION_MARK: AlertTriangle,
-  EXPLODING_BOMB: Zap,
-  ENVIRONMENT: Wind,
-  GAS_CYLINDER: Package,
-  FLAME_OVER_CIRCLE: TrendingUp,
-};
-
-function calculateSafetyScore(hazards: HazardInfo[]): { score: number; level: string; color: string; borderColor: string } {
+function calculateSafetyScore(hazards: HazardInfo[]): {
+  score: number;
+  level: string;
+  accent: "danger" | "caution" | "safe";
+} {
   const severityWeights: Record<string, number> = {
     SKULL_AND_CROSSBONES: 10,
     EXPLODING_BOMB: 9,
@@ -64,379 +47,377 @@ function calculateSafetyScore(hazards: HazardInfo[]): { score: number; level: st
   };
 
   let totalWeight = 0;
-  hazards.forEach(h => {
+  hazards.forEach((h) => {
     const key = h.class.replace("GHS_Symbol_", "");
     totalWeight += severityWeights[key] || 3;
   });
 
-  const maxPossible = hazards.length * 10;
+  const maxPossible = Math.max(hazards.length, 1) * 10;
   const score = Math.max(0, 100 - Math.round((totalWeight / maxPossible) * 100));
 
-  let level = "Low Risk";
-  let color = "text-emerald-600";
-  let borderColor = "border-emerald-300";
-  
-  if (score < 40) {
-    level = "High Risk";
-    color = "text-red-600";
-    borderColor = "border-red-300";
-  } else if (score < 70) {
-    level = "Medium Risk";
-    color = "text-amber-500";
-    borderColor = "border-amber-300";
-  }
-
-  return { score, level, color, borderColor };
+  if (score < 40) return { score, level: "High risk", accent: "danger" };
+  if (score < 70) return { score, level: "Moderate risk", accent: "caution" };
+  return { score, level: "Lower risk", accent: "safe" };
 }
 
-function generateSimilarProducts(hazards: HazardInfo[]): Array<{ name: string; reason: string; safer: boolean }> {
-  const productTemplates: Record<string, any[]> = {
+const ACCENT_COLORS: Record<string, string> = {
+  danger: "#B8481E",
+  caution: "#1C1A16",
+  safe: "#3D6B4F",
+};
+
+function generateAlternatives(hazards: HazardInfo[]): Array<{ name: string; reason: string }> {
+  const templates: Record<string, Array<{ name: string; reason: string }>> = {
     CORROSION: [
-      { name: "Vinegar-based cleaner", reason: "Natural acidity for cleaning", safer: true },
-      { name: "Baking soda paste", reason: "Mild abrasive alternative", safer: true },
-      { name: "Citric acid solution", reason: "Effective descaler, lower pH", safer: true },
+      { name: "Vinegar-based cleaner", reason: "Mild acidity, no corrosive burn risk" },
+      { name: "Baking soda paste", reason: "Abrasive alternative, safe on skin" },
     ],
     FLAME: [
-      { name: "Water-based cleaner", reason: "Non-flammable formulation", safer: true },
-      { name: "Steam cleaner", reason: "No chemicals needed", safer: true },
+      { name: "Water-based cleaner", reason: "Non-flammable formulation" },
+      { name: "Steam cleaner", reason: "No chemical solvent required" },
     ],
     SKULL_AND_CROSSBONES: [
-      { name: "Professional pest control", reason: "Safer application by experts", safer: true },
-      { name: "Natural deterrents", reason: "Non-toxic alternatives", safer: true },
+      { name: "Professional pest control", reason: "Trained application, controlled dosing" },
+      { name: "Natural deterrents", reason: "Non-toxic, no acute poisoning risk" },
     ],
   };
 
-  const similar: Array<{ name: string; reason: string; safer: boolean }> = [];
-  
-  hazards.forEach(h => {
+  const out: Array<{ name: string; reason: string }> = [];
+  hazards.forEach((h) => {
     const key = h.class.replace("GHS_Symbol_", "");
-    const templates = productTemplates[key];
-    if (templates && similar.length < 3) {
-      templates.forEach(t => {
-        if (similar.length < 3 && !similar.find(s => s.name === t.name)) {
-          similar.push(t);
-        }
+    const matches = templates[key];
+    if (matches) {
+      matches.forEach((m) => {
+        if (out.length < 3 && !out.find((o) => o.name === m.name)) out.push(m);
       });
     }
   });
-
-  if (similar.length === 0) {
-    similar.push(
-      { name: "Eco-friendly cleaner", reason: "Plant-based formula", safer: true },
-      { name: "DIY natural solution", reason: "Common household items", safer: true }
+  if (out.length === 0) {
+    out.push(
+      { name: "Eco-friendly cleaner", reason: "Plant-based formula, lower hazard profile" },
+      { name: "DIY natural solution", reason: "Common household items, no PPE needed" }
     );
   }
-
-  return similar;
+  return out;
 }
 
 export default function EnhancedHazardResult({ detections, hazards, pubchemData }: Props) {
-  const [expandedHazard, setExpandedHazard] = useState<string | null>(null);
-  const [showSimilarProducts, setShowSimilarProducts] = useState(false);
+  const [expandedHazard, setExpandedHazard] = useState<string | null>(
+    hazards[0]?.class ?? null
+  );
+  const [showAlternatives, setShowAlternatives] = useState(false);
 
   const safety = calculateSafetyScore(hazards);
-  const similarProducts = generateSimilarProducts(hazards);
+  const alternatives = generateAlternatives(hazards);
+  const accentColor = ACCENT_COLORS[safety.accent];
 
   return (
-    <div className="space-y-6">
-      {/* Safety Score Card */}
+    <div className="space-y-5">
+      {/* ---- Risk summary — ink gauge, no borrowed blue/purple/slate tokens ---- */}
       <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.5 }}
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4 }}
+        className="rounded-sm border border-dashed border-[#1C1A16]/30 bg-[#FBF9F3] p-5"
       >
-        <Card className={`bg-white border-2 shadow-sm ${safety.borderColor}`}>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <p className="text-slate-500 font-medium text-sm mb-1">Overall Safety Assessment</p>
-                <h3 className={`text-3xl font-display font-bold ${safety.color}`}>
-                  {safety.level}
-                </h3>
-              </div>
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ delay: 0.2, type: "spring" }}
-                className="relative w-24 h-24"
-              >
-                <svg className="w-full h-full transform -rotate-90">
-                  <circle
-                    cx="48"
-                    cy="48"
-                    r="40"
-                    stroke="currentColor"
-                    strokeWidth="8"
-                    fill="none"
-                    className="text-slate-100"
-                  />
-                  <motion.circle
-                    cx="48"
-                    cy="48"
-                    r="40"
-                    stroke="currentColor"
-                    strokeWidth="8"
-                    fill="none"
-                    className={safety.color}
-                    strokeDasharray={`${2 * Math.PI * 40}`}
-                    initial={{ strokeDashoffset: 2 * Math.PI * 40 }}
-                    animate={{ strokeDashoffset: 2 * Math.PI * 40 * (1 - safety.score / 100) }}
-                    transition={{ duration: 1, delay: 0.3 }}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className={`text-2xl font-display font-bold ${safety.color}`}>
-                    {safety.score}
-                  </span>
-                </div>
-              </motion.div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="font-hand text-[#B8481E] text-sm -rotate-1 mb-1">scan complete</p>
+            <h3 className="font-display text-2xl font-bold leading-tight" style={{ color: accentColor }}>
+              {safety.level}
+            </h3>
+            <p className="text-xs text-[#5B5548] mt-1">
+              {hazards.length} hazard{hazards.length !== 1 ? "s" : ""} identified from the scan
+            </p>
+          </div>
+
+          <motion.div
+            initial={{ scale: 0.7, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ delay: 0.15, type: "spring", stiffness: 220, damping: 16 }}
+            className="relative w-20 h-20 flex-shrink-0"
+          >
+            <svg className="w-full h-full -rotate-90">
+              <circle cx="40" cy="40" r="34" strokeWidth="7" fill="none" className="stroke-[#1C1A16]/10" />
+              <motion.circle
+                cx="40"
+                cy="40"
+                r="34"
+                strokeWidth="7"
+                fill="none"
+                stroke={accentColor}
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 34}
+                initial={{ strokeDashoffset: 2 * Math.PI * 34 }}
+                animate={{ strokeDashoffset: 2 * Math.PI * 34 * (1 - safety.score / 100) }}
+                transition={{ duration: 0.9, delay: 0.25, ease: "easeOut" }}
+              />
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center">
+              <span className="font-display font-bold text-lg" style={{ color: accentColor }}>
+                {safety.score}
+              </span>
             </div>
-            
-            <div className="flex items-start gap-3 p-4 rounded-lg bg-slate-50 border border-slate-100">
-              <Info size={18} className="text-slate-500 mt-0.5 flex-shrink-0" />
-              <p className="text-sm text-slate-700 leading-relaxed">
-                <span className="font-semibold">{hazards.length} hazard{hazards.length > 1 ? 's' : ''} detected.</span> 
-                {safety.score < 70 ? ' Use with extreme caution and follow all safety guidelines.' : ' Handle with care and follow recommended practices.'}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+          </motion.div>
+        </div>
+
+        <div className="mt-4 flex items-start gap-2.5 rounded-sm border border-dashed border-[#1C1A16]/20 bg-[#F7F4EC] px-3 py-2.5">
+          <Gauge size={15} className="text-[#5B5548] mt-0.5 flex-shrink-0" />
+          <p className="text-xs text-[#5B5548] leading-relaxed">
+            {safety.score < 70
+              ? "Treat this with full precautions — don't rely on partial PPE or a quick handling window."
+              : "Still hazardous. Follow the PPE and storage guidance below even at a lower relative score."}
+          </p>
+        </div>
       </motion.div>
 
-      {/* Hazard Details */}
+      {/* ---- Per-hazard breakdown ---- */}
       <div className="space-y-3">
-        <h3 className="font-display font-bold text-slate-800 flex items-center gap-2">
-          <AlertTriangle size={20} className="text-amber-500" />
-          Detected Hazards
+        <h3 className="font-display font-semibold text-sm flex items-center gap-2 px-1">
+          <ClipboardList size={16} className="text-[#B8481E]" />
+          What was detected
         </h3>
-        
+
         {hazards.map((hazard, index) => {
-          const key = hazard.class.replace("GHS_Symbol_", "");
-          const Icon = HAZARD_ICONS[key] || AlertTriangle;
+          const info = getGHSByClass(hazard.class);
           const isExpanded = expandedHazard === hazard.class;
-          const detection = detections.find(d => d.class === hazard.class);
+          const detection = detections.find((d) => d.class === hazard.class);
+          const Icon = info?.icon ?? Shield;
+          const isDanger = (info?.signalWord ?? "Warning") === "Danger";
 
           return (
             <motion.div
               key={hazard.class}
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
+              transition={{ delay: index * 0.08 }}
+              className="rounded-sm border border-dashed border-[#1C1A16]/30 bg-[#FBF9F3] overflow-hidden"
             >
-              <Card className="bg-white border-slate-200 shadow-sm hover:border-amber-300 transition-all">
-                <CardHeader 
-                  className="cursor-pointer pb-4"
-                  onClick={() => setExpandedHazard(isExpanded ? null : hazard.class)}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-100">
-                        <Icon size={22} className="text-amber-600" />
-                      </div>
-                      <div>
-                        <CardTitle className="text-base text-slate-800">{hazard.label}</CardTitle>
-                        {detection && (
-                         <Badge className="mt-1.5 text-slate-600 border border-slate-200 bg-slate-100 font-normal">
-  {Math.round(detection.confidence * 100)}% confidence
-</Badge>
-                        )}
-                      </div>
-                    </div>
-                    <motion.div
-                      animate={{ rotate: isExpanded ? 180 : 0 }}
-                      transition={{ duration: 0.2 }}
-                    >
-                      <ChevronDown size={20} className="text-slate-400" />
-                    </motion.div>
+              <button
+                onClick={() => setExpandedHazard(isExpanded ? null : hazard.class)}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center border-2 border-dashed flex-shrink-0"
+                    style={{
+                      borderColor: isDanger ? "#B8481E" : "#1C1A16",
+                      backgroundColor: isDanger ? "#B8481E12" : "#1C1A1608",
+                    }}
+                  >
+                    <Icon size={18} strokeWidth={1.7} className={isDanger ? "text-[#B8481E]" : "text-[#1C1A16]/70"} />
                   </div>
-                </CardHeader>
+                  <div className="min-w-0">
+                    <p className="font-display font-semibold text-sm truncate">{info?.title ?? hazard.label}</p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      {info && (
+                        <span
+                          className={`text-[9px] font-bold uppercase tracking-wider rounded-full px-1.5 py-0.5 ${
+                            isDanger
+                              ? "bg-[#B8481E] text-[#F7F4EC]"
+                              : "border border-[#1C1A16]/40 text-[#5B5548]"
+                          }`}
+                        >
+                          {info.signalWord}
+                        </span>
+                      )}
+                      {detection && (
+                        <span className="text-[10px] text-[#8A8478] font-hand">
+                          {Math.round(detection.confidence * 100)}% match
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <motion.div animate={{ rotate: isExpanded ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex-shrink-0">
+                  <ChevronDown size={16} className="text-[#8A8478]" />
+                </motion.div>
+              </button>
 
-                <AnimatePresence>
-                  {isExpanded && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.3 }}
-                    >
-                      <CardContent className="pt-0 space-y-4">
-                        <div className="px-1">
-                          <p className="text-slate-600 text-sm mb-4 leading-relaxed">{hazard.plain_meaning}</p>
-                          
-                          <div className="space-y-3 bg-slate-50 p-4 rounded-lg border border-slate-100">
-                            <h4 className="font-display font-semibold text-sm text-slate-800 flex items-center gap-2">
-                              <Shield size={16} className="text-emerald-600" />
-                              Safety Recommendations
-                            </h4>
-                            <ul className="space-y-2.5">
-                              {hazard.safety_tips.map((tip, i) => (
-                                <motion.li
-                                  key={i}
-                                  initial={{ opacity: 0, x: -10 }}
-                                  animate={{ opacity: 1, x: 0 }}
-                                  transition={{ delay: 0.1 * i }}
-                                  className="flex gap-2.5 text-sm"
-                                >
-                                  <CheckCircle size={16} className="text-emerald-500 flex-shrink-0 mt-0.5" />
-                                  <span className="text-slate-700">{tip}</span>
-                                </motion.li>
-                              ))}
-                            </ul>
-                          </div>
-                        </div>
+              <AnimatePresence initial={false}>
+                {isExpanded && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.25 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="px-4 pb-4 pt-1 space-y-3 border-t border-dashed border-[#1C1A16]/15">
+                      <p className="text-sm text-[#5B5548] leading-relaxed pt-3">
+                        {info?.plainMeaning ?? hazard.plain_meaning}
+                      </p>
 
-                        {/* External Resources */}
-                        <div className="pt-4 mt-2 border-t border-slate-100 px-1">
-                          <a
-                            href={`https://www.osha.gov/hazcom`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 text-sm font-medium text-amber-600 hover:text-amber-700 hover:underline"
-                          >
-                            <ExternalLink size={14} />
-                            Learn more from OSHA
-                          </a>
-                        </div>
-                      </CardContent>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </Card>
+                      {info && (
+                        <p className="text-[10px] text-[#1C1A16]/50 font-mono">
+                          {info.pictogramCode} · {info.hCode} — {info.hStatement}
+                        </p>
+                      )}
+
+                      <div className="rounded-sm border border-dashed border-[#1C1A16]/25 bg-[#F7F4EC] p-3">
+                        <h4 className="font-display font-semibold text-xs mb-2 flex items-center gap-1.5">
+                          <Shield size={13} className="text-[#3D6B4F]" />
+                          Handling &amp; PPE
+                        </h4>
+                        <ul className="space-y-1.5">
+                          {(hazard.safety_tips.length > 0
+                            ? hazard.safety_tips
+                            : info
+                            ? [info.ppeRecommendation]
+                            : []
+                          ).map((tip, i) => (
+                            <motion.li
+                              key={i}
+                              initial={{ opacity: 0, x: -8 }}
+                              animate={{ opacity: 1, x: 0 }}
+                              transition={{ delay: 0.06 * i }}
+                              className="flex gap-2 text-xs text-[#5B5548]"
+                            >
+                              <CheckCircle2 size={13} className="text-[#3D6B4F] flex-shrink-0 mt-0.5" />
+                              <span>{tip}</span>
+                            </motion.li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <a
+                        href="https://www.osha.gov/hazcom"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B8481E] hover:underline"
+                      >
+                        <ExternalLink size={12} />
+                        Learn more from OSHA
+                      </a>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           );
         })}
       </div>
 
-      {/* PubChem Data if available */}
+      {/* ---- PubChem data, restyled to the paper theme instead of borrowed blue ---- */}
       {pubchemData && (
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
+          transition={{ delay: 0.15 }}
+          className="rounded-sm border border-dashed border-[#1C1A16]/30 bg-[#FBF9F3] p-4"
         >
-          <Card className="bg-blue-50 border-blue-200 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-base text-blue-900 flex items-center gap-2">
-                <Activity size={18} className="text-blue-600" />
-                Chemical Information
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {pubchemData.IUPACName && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-blue-700/70 font-medium text-xs uppercase tracking-wider">IUPAC Name</span>
-                  <span className="text-slate-800">{pubchemData.IUPACName}</span>
-                </div>
-              )}
-              {pubchemData.MolecularFormula && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-blue-700/70 font-medium text-xs uppercase tracking-wider">Formula</span>
-                  <span className="font-mono text-slate-800 bg-white px-2 py-1 rounded border border-blue-100 w-fit">{pubchemData.MolecularFormula}</span>
-                </div>
-              )}
-              {pubchemData.cid && (
-                <div className="pt-3 mt-1 border-t border-blue-200/60">
-                  <a
-                    href={`https://pubchem.ncbi.nlm.nih.gov/compound/${pubchemData.cid}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 font-medium text-blue-700 hover:text-blue-800 hover:underline"
-                  >
-                    <ExternalLink size={14} />
-                    View full PubChem details
-                  </a>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <h3 className="font-display font-semibold text-sm flex items-center gap-2 mb-3">
+            <FlaskConical size={15} className="text-[#B8481E]" />
+            Chemical reference
+          </h3>
+          <div className="space-y-2.5 text-sm">
+            {pubchemData.IUPACName && (
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-[#8A8478] font-bold">IUPAC name</span>
+                <p className="text-[#1C1A16]">{pubchemData.IUPACName}</p>
+              </div>
+            )}
+            {pubchemData.MolecularFormula && (
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-[#8A8478] font-bold">Formula</span>
+                <p className="font-mono text-[#1C1A16] bg-[#F7F4EC] border border-dashed border-[#1C1A16]/20 rounded-sm px-2 py-1 w-fit mt-0.5">
+                  {pubchemData.MolecularFormula}
+                </p>
+              </div>
+            )}
+            {pubchemData.cid && (
+              <a
+                href={`https://pubchem.ncbi.nlm.nih.gov/compound/${pubchemData.cid}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-[#B8481E] hover:underline pt-1"
+              >
+                <ExternalLink size={13} />
+                View full PubChem record
+              </a>
+            )}
+          </div>
         </motion.div>
       )}
 
-      {/* AI-Powered Similar Products */}
+      {/* ---- Lower-risk alternatives — reframed from "AI-suggested" marketing
+             copy to a grounded, practical tip box in the same visual language ---- */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.4 }}
+        transition={{ delay: 0.2 }}
+        className="rounded-sm border border-dashed border-[#1C1A16]/30 overflow-hidden"
       >
-        <Card className="bg-purple-50 border-purple-200 shadow-sm">
-          <CardHeader className="cursor-pointer" onClick={() => setShowSimilarProducts(!showSimilarProducts)}>
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base text-purple-900 flex items-center gap-2">
-                <Sparkles size={18} className="text-purple-600" />
-                AI-Suggested Safer Alternatives
-              </CardTitle>
-              <motion.div
-                animate={{ rotate: showSimilarProducts ? 180 : 0 }}
-                transition={{ duration: 0.2 }}
-              >
-                <ChevronDown size={20} className="text-purple-400" />
-              </motion.div>
-            </div>
-          </CardHeader>
+        <button
+          onClick={() => setShowAlternatives((v) => !v)}
+          className="w-full flex items-center justify-between px-4 py-3 text-left bg-[#EFEADA]"
+        >
+          <span className="font-display font-semibold text-sm flex items-center gap-2">
+            <Leaf size={15} className="text-[#3D6B4F]" />
+            Lower-risk alternatives to consider
+          </span>
+          <motion.div animate={{ rotate: showAlternatives ? 180 : 0 }} transition={{ duration: 0.2 }}>
+            <ChevronDown size={16} className="text-[#8A8478]" />
+          </motion.div>
+        </button>
 
-          <AnimatePresence>
-            {showSimilarProducts && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.3 }}
-              >
-                <CardContent className="space-y-3 pt-0">
-                  {similarProducts.map((product, index) => (
-                    <motion.div
-                      key={index}
-                      initial={{ opacity: 0, x: -20 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: index * 0.1 }}
-                      className="flex items-start gap-3 p-3.5 rounded-lg bg-white border border-purple-100 hover:border-purple-300 shadow-sm transition-all"
-                    >
-                      <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-100">
-                        <Lightbulb size={18} className="text-emerald-600" />
-                      </div>
-                      <div className="flex-1">
-                        <h4 className="font-display font-semibold text-sm text-slate-800 mb-1">{product.name}</h4>
-                        <p className="text-slate-600 text-xs leading-relaxed">{product.reason}</p>
-                        {product.safer && (
-                          <Badge className="mt-2.5 bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100">
-                            Safer option
-                          </Badge>
-                        )}
-                      </div>
-                    </motion.div>
-                  ))}
-                  
-                  <div className="pt-3 text-center">
-                    <p className="text-xs text-purple-600/80 italic font-medium">
-                      💡 Suggestions powered by AI based on detected hazards
-                    </p>
-                  </div>
-                </CardContent>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </Card>
+        <AnimatePresence initial={false}>
+          {showAlternatives && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="overflow-hidden bg-[#FBF9F3]"
+            >
+              <div className="p-4 space-y-2.5">
+                {alternatives.map((alt, i) => (
+                  <motion.div
+                    key={alt.name}
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: i * 0.08 }}
+                    className="flex items-start gap-3 rounded-sm border border-dashed border-[#1C1A16]/20 bg-[#F7F4EC] px-3 py-2.5"
+                  >
+                    <Leaf size={15} className="text-[#3D6B4F] flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-display font-semibold text-sm">{alt.name}</p>
+                      <p className="text-xs text-[#5B5548] mt-0.5">{alt.reason}</p>
+                    </div>
+                  </motion.div>
+                ))}
+                <p className="text-[10px] text-[#8A8478] pt-1 text-center font-hand text-xs">
+                  general suggestions — check compatibility with your specific task before switching
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
 
-      {/* Quick Actions - Diperbaiki supaya kontras dan kelihatan jelas */}
+      {/* ---- Quick actions, matching the rest of the app's button styles ---- */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.5 }}
-        className="flex flex-wrap gap-3 justify-center pb-4"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 0.3 }}
+        className="flex flex-wrap gap-3 justify-center pt-1 pb-2"
       >
-        <Button variant="outline" size="sm" className="gap-2 bg-white text-slate-700 border-slate-300 shadow-sm hover:bg-slate-50 hover:text-slate-900" asChild>
-          <a href="tel:18002221222">
-            <Shield size={14} className="text-slate-500" />
-            Call Poison Control
-          </a>
-        </Button>
-        <Button variant="outline" size="sm" className="gap-2 bg-white text-slate-700 border-slate-300 shadow-sm hover:bg-slate-50 hover:text-slate-900" asChild>
-          <a href="https://www.osha.gov/hazcom" target="_blank" rel="noopener noreferrer">
-            <ExternalLink size={14} className="text-slate-500" />
-            OSHA Guidelines
-          </a>
-        </Button>
+        <a
+          href="tel:18002221222"
+          className="inline-flex items-center gap-2 rounded-md border border-[#1C1A16]/25 px-4 py-2 text-sm font-medium hover:border-[#1C1A16] transition-colors"
+        >
+          <PhoneCall size={14} className="text-[#B8481E]" />
+          Call Poison Control
+        </a>
+        <a
+          href="https://www.osha.gov/hazcom"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-md border border-[#1C1A16]/25 px-4 py-2 text-sm font-medium hover:border-[#1C1A16] transition-colors"
+        >
+          <ExternalLink size={14} className="text-[#5B5548]" />
+          OSHA Guidelines
+        </a>
       </motion.div>
     </div>
   );
