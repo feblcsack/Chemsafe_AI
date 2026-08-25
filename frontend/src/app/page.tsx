@@ -2,406 +2,475 @@
 
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Spotlight } from "@/components/ui/spotlight";
-import { ScanGrid } from "@/components/ui/scan-grid";
-import { TextReveal } from "@/components/ui/text-reveal";
-import { AnimatedGradient } from "@/components/ui/animated-gradient";
-import { FloatingIcons } from "@/components/ui/floating-icons";
-import { FeatureCard } from "@/components/ui/feature-card";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { 
-  ArrowUpRight, 
-  ScanLine, 
-  ShieldCheck, 
-  Zap, 
-  Lock, 
-  Eye, 
-  Globe,
-  CheckCircle,
-  Sparkles,
+import {
+  ScanLine,
+  ShieldCheck,
+  Eye,
+  BookMarked,
+  Target,
+  QrCode,
+  Camera,
+  Shield,
   ArrowRight,
-  Trophy,
-  Target
+  ArrowUpRight,
+  CheckCircle2,
+  PenLine,
 } from "lucide-react";
+import { GHS_CLASSES } from "@/lib/ghs";
 
-const features = [
+/* ---------------------------------------------------------
+   Design notes (kept here on purpose, not decoration):
+   - No gradients anywhere. Flat paper (#F7F4EC), ink (#1C1A16),
+     one hazard red (#B8481E) and one checklist green (#3D6B4F),
+     used sparingly, never as backgrounds.
+   - "Coret-coretan" is literal: dashed hand-drawn borders,
+     slight rotation on annotation elements, underline strokes
+     drawn as SVG rather than CSS border, margin notes in a
+     handwriting typeface (Kalam) that mimic what a worker
+     might actually scribble in a field logbook.
+   - Layout follows a logbook: a ruled left margin, entries
+     stacked like a real inspection notebook rather than a
+     symmetrical marketing hero.
+--------------------------------------------------------- */
+
+const pillars = [
   {
-    icon: Eye,
-    title: "Real-time Detection",
-    description: "Instantly identify GHS pictograms with AI-powered computer vision",
-    gradient: "from-hazard/20 to-yellow-500/10"
+    icon: ScanLine,
+    title: "GHS Lens",
+    description:
+      "Point the camera at a label. The system reads the pictogram and tells you what it means in plain language.",
+    action: "Open scanner",
+    href: "/scan",
+    note: "works even on damaged labels",
   },
   {
-    icon: Lock,
-    title: "Privacy First",
-    description: "All processing happens on your device. Your images never leave your browser",
-    gradient: "from-safe/20 to-green-500/10"
-  },
-  {
-    icon: Zap,
-    title: "Lightning Fast",
-    description: "Optimized ONNX models deliver results in milliseconds",
-    gradient: "from-blue-500/20 to-cyan-500/10"
+    icon: BookMarked,
+    title: "Field Log",
+    description:
+      "Every label you scan is saved to a personal reference list, so the next time you see it, you already know it.",
+    action: "View my log",
+    href: "/worker/hazdex",
+    note: "builds up over time",
   },
   {
     icon: ShieldCheck,
-    title: "Workplace Safety",
-    description: "Live PPE monitoring and automated compliance for teams",
-    gradient: "from-purple-500/20 to-pink-500/10"
+    title: "Zone Watch",
+    description:
+      "Supervisors get a live view of which zones are compliant and where PPE checks are overdue.",
+    action: "Open dashboard",
+    href: "/login",
+    note: "for team leads",
   },
-  {
-    icon: Globe,
-    title: "Works Everywhere",
-    description: "Browser-based, no installation required",
-    gradient: "from-orange-500/20 to-red-500/10"
-  },
-  {
-    icon: Trophy,
-    title: "Gamified Learning",
-    description: "Collect Hazmons and master chemical safety",
-    gradient: "from-indigo-500/20 to-purple-500/10"
-  }
 ];
 
-const hazmons = [
-  { name: "Ignivore", type: "Flammable", icon: "🔥", color: "from-red-500 to-orange-500" },
-  { name: "Oxidrax", type: "Oxidizing", icon: "⚡", color: "from-yellow-400 to-yellow-600" },
-  { name: "Detonyx", type: "Explosive", icon: "💥", color: "from-orange-600 to-red-600" },
-  { name: "Corrolith", type: "Corrosive", icon: "🧪", color: "from-green-500 to-teal-600" },
-  { name: "Venomask", type: "Toxic", icon: "☠️", color: "from-purple-600 to-purple-800" },
+const gameplayLoop = [
+  {
+    icon: Camera,
+    title: "Point",
+    detail: "Aim your phone or laptop camera at a hazard label, even a faded or torn one.",
+  },
+  {
+    icon: Eye,
+    title: "Read",
+    detail: "GHS Lens identifies the pictogram and explains the risk in your language.",
+  },
+  {
+    icon: PenLine,
+    title: "Log it",
+    detail: "The label is added to your reference log, so you recognize it faster next time.",
+  },
+  {
+    icon: Shield,
+    title: "Act",
+    detail: "You get the PPE needed and, if you're on a job site, the zone gets briefed automatically.",
+  },
+];
+
+// All nine GHS pictogram classes, pulled from the shared reference data so
+// the icon/H-code/signal word here always match what the scanner reports.
+const hazardClasses = GHS_CLASSES;
+
+const faqs = [
+  {
+    q: "What does GHS Lens actually recognize?",
+    a: "It reads the nine standard GHS hazard pictograms, including on labels that are partly torn, faded, or printed in a language you don't read. It tells you the hazard class and the PPE that applies.",
+  },
+  {
+    q: "What is the field log for?",
+    a: "It's a running record of every label you've scanned. Instead of forgetting what a symbol meant last month, you can look it up, and your team lead can see which hazards your crew has already encountered.",
+  },
+  {
+    q: "Is this meant for supervisors or field workers?",
+    a: "Both. Field workers use the scanner day to day. Supervisors use the dashboard to see zone compliance and flag where a briefing or PPE check is overdue.",
+  },
+  {
+    q: "Does scanning send my camera feed anywhere?",
+    a: "No. Recognition runs on the device itself, so nothing leaves your phone or laptop just to identify a label.",
+  },
 ];
 
 export default function Home() {
   return (
-    <main className="relative min-h-screen overflow-hidden">
-      {/* Hero Section */}
-      <section className="relative min-h-screen flex flex-col items-center justify-center px-6 py-20">
-        <ScanGrid />
-        <Spotlight />
-        <AnimatedGradient />
-        <FloatingIcons />
+    <main className="relative min-h-screen bg-[#F7F4EC] text-[#1C1A16] font-body">
+      <style jsx global>{`
+        @import url("https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap");
+        .font-display {
+          font-family: "Space Grotesk", sans-serif;
+        }
+        .font-hand {
+          font-family: "Kalam", cursive;
+        }
+        .font-body {
+          font-family: "Inter", sans-serif;
+        }
+      `}</style>
 
-        <div className="relative z-10 flex flex-col items-center text-center max-w-4xl">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-          >
-            <Badge variant="default" className="mb-6 px-4 py-2">
-              <Sparkles size={14} className="mr-1" /> 
-              AI-Powered Chemical Safety
-            </Badge>
-          </motion.div>
+      {/* ambient ruled-paper texture, very quiet, no gradient */}
+      <div
+        className="pointer-events-none fixed inset-0 z-0 opacity-[0.35]"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(transparent, transparent 35px, #D8D2C2 35px, #D8D2C2 36px)",
+        }}
+      />
+      {/* logbook margin rule */}
+      <div className="pointer-events-none fixed left-8 md:left-16 top-0 bottom-0 w-px bg-[#C74B2E]/30 z-0" />
 
-          <motion.h1 
-            className="font-display text-5xl md:text-7xl font-extrabold tracking-tight leading-[1.05] mb-6"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.1 }}
-          >
-            <TextReveal text="Recognize chemical hazards" />
-            <br />
-            <TextReveal
-              text="the instant your camera sees them"
-              className="bg-gradient-to-r from-hazard via-yellow-300 to-hazard bg-clip-text text-transparent"
-            />
-          </motion.h1>
-
-          <motion.p 
-            className="text-steel text-lg max-w-2xl text-balance leading-relaxed mb-12"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.2 }}
-          >
-            Detect GHS hazard pictograms in real-time using advanced AI—directly in your browser. 
-            Collect Hazmons to master chemical safety. No photos leave your device.
-          </motion.p>
-
-          <motion.div 
-            className="flex flex-col sm:flex-row gap-4 mb-16"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.3 }}
-          >
-            <Link href="/scan">
-              <Button size="lg" className="text-base px-8 group">
-                <ScanLine size={18} />
-                Start Scanning Free
-                <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
-              </Button>
-            </Link>
-            
-            <Link href="/login">
-              <Button size="lg" variant="outline" className="text-base px-8 group border-white/20 hover:border-hazard/40">
-                <ShieldCheck size={18} />
-                Workplace Safety
-                <ArrowUpRight size={16} className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-              </Button>
-            </Link>
-          </motion.div>
-
-          {/* Quick Action Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-3xl">
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.6, delay: 0.4 }}
-            >
-              <Link href="/scan">
-                <Card className="group h-full p-1 hover:border-hazard/40 transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(242,183,7,0.3)]">
-                  <CardHeader className="p-6">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="p-2 rounded-lg bg-hazard/10">
-                        <ScanLine className="text-hazard" size={24} />
-                      </div>
-                      <ArrowUpRight
-                        size={18}
-                        className="text-steel group-hover:text-hazard group-hover:translate-x-1 group-hover:-translate-y-1 transition-all"
-                      />
-                    </div>
-                    <CardTitle className="text-xl mb-2">Household Scanner</CardTitle>
-                    <CardDescription className="text-base">
-                      Check cleaning products or chemicals at home. Instant results, no account needed.
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-              </Link>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.6, delay: 0.5 }}
-            >
-              <Link href="/login">
-                <Card className="group h-full p-1 hover:border-safe/40 transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(46,204,113,0.3)]">
-                  <CardHeader className="p-6">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="p-2 rounded-lg bg-safe/10">
-                        <ShieldCheck className="text-safe" size={24} />
-                      </div>
-                      <ArrowUpRight
-                        size={18}
-                        className="text-steel group-hover:text-safe group-hover:translate-x-1 group-hover:-translate-y-1 transition-all"
-                      />
-                    </div>
-                    <CardTitle className="text-xl mb-2">Workplace Safety Suite</CardTitle>
-                    <CardDescription className="text-base">
-                      Zone assessment, PPE tracking, and live compliance monitoring for teams.
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-              </Link>
-            </motion.div>
-          </div>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section className="relative py-20 px-6 border-t border-white/10">
-        <AnimatedGradient />
-        <div className="relative z-10 max-w-6xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="text-center mb-16"
-          >
-            <Badge className="mb-4">
-              <Sparkles size={14} className="mr-1" />
-              Features
-            </Badge>
-            <h2 className="font-display text-3xl md:text-5xl font-bold mb-4">
-              Everything You Need for Chemical Safety
-            </h2>
-            <p className="text-steel text-lg max-w-2xl mx-auto">
-              Advanced AI technology meets intuitive design
-            </p>
-          </motion.div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {features.map((feature, index) => (
-              <FeatureCard key={index} {...feature} delay={index * 0.1} />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Hazmon Collection Section */}
-      <section className="relative py-20 px-6 border-t border-white/10">
-        <AnimatedGradient />
-        <div className="relative z-10 max-w-6xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="text-center mb-12"
-          >
-            <Badge className="mb-4 bg-gradient-to-r from-hazard/20 to-purple-500/20">
-              <Trophy size={14} className="mr-1" />
-              Gamified Learning
-            </Badge>
-            <h2 className="font-display text-3xl md:text-5xl font-bold mb-4">
-              Collect Hazmons, Master Chemical Safety
-            </h2>
-            <p className="text-steel text-lg max-w-2xl mx-auto">
-              Transform hazard recognition into an engaging journey. Each GHS scan unlocks 
-              a unique Hazmon character with real safety information.
-            </p>
-          </motion.div>
-
-          {/* Hazmon Preview Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-12">
-            {hazmons.map((hazmon, index) => (
-              <motion.div
-                key={hazmon.name}
-                initial={{ opacity: 0, scale: 0.8 }}
-                whileInView={{ opacity: 1, scale: 1 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.4, delay: index * 0.1 }}
-                className="group"
-              >
-                <Card className="border-white/10 hover:border-white/30 transition-all hover:scale-105 cursor-pointer">
-                  <CardContent className="pt-6 text-center">
-                    <div
-                      className={`w-16 h-16 mx-auto mb-3 rounded-full bg-gradient-to-br ${hazmon.color} flex items-center justify-center text-3xl`}
-                    >
-                      {hazmon.icon}
-                    </div>
-                    <h4 className="font-display font-bold text-paper text-sm mb-1">
-                      {hazmon.name}
-                    </h4>
-                    <p className="text-steel text-xs">{hazmon.type}</p>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            ))}
-          </div>
-
-          {/* How it Works */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: 0.2 }}
-            >
-              <Card className="h-full border-hazard/30 bg-hazard/5">
-                <CardContent className="pt-6">
-                  <div className="bg-hazard/20 w-12 h-12 rounded-full flex items-center justify-center mb-4">
-                    <ScanLine className="text-hazard" size={24} />
-                  </div>
-                  <h3 className="font-display font-bold text-paper mb-2">1. Scan Label</h3>
-                  <p className="text-steel text-sm">
-                    Point your camera at any GHS hazard pictogram
-                  </p>
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: 0.3 }}
-            >
-              <Card className="h-full border-purple-500/30 bg-purple-500/5">
-                <CardContent className="pt-6">
-                  <div className="bg-purple-500/20 w-12 h-12 rounded-full flex items-center justify-center mb-4">
-                    <Trophy className="text-purple-400" size={24} />
-                  </div>
-                  <h3 className="font-display font-bold text-paper mb-2">2. Discover Hazmon</h3>
-                  <p className="text-steel text-sm">
-                    Unlock unique character for that hazard type
-                  </p>
-                </CardContent>
-              </Card>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.6, delay: 0.4 }}
-            >
-              <Card className="h-full border-safe/30 bg-safe/5">
-                <CardContent className="pt-6">
-                  <div className="bg-safe/20 w-12 h-12 rounded-full flex items-center justify-center mb-4">
-                    <CheckCircle className="text-safe" size={24} />
-                  </div>
-                  <h3 className="font-display font-bold text-paper mb-2">3. Learn Safety</h3>
-                  <p className="text-steel text-sm">
-                    View real GHS facts and PPE requirements
-                  </p>
-                </CardContent>
-              </Card>
-            </motion.div>
-          </div>
-        </div>
-      </section>
-
-      {/* CTA Section */}
-      <section className="relative py-32 px-6">
-        <AnimatedGradient />
-        <FloatingIcons />
-        
+      {/* ---------------- HERO ---------------- */}
+      <section className="relative z-10 px-8 md:px-24 pt-24 pb-20 max-w-5xl">
         <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          whileInView={{ opacity: 1, scale: 1 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6 }}
-          className="relative z-10 max-w-4xl mx-auto text-center"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+          className="inline-flex items-center gap-2 mb-8 -rotate-1"
         >
-          <div className="relative p-12 rounded-3xl border border-hazard/30 bg-gradient-to-br from-hazard/10 via-ink/50 to-safe/10 backdrop-blur-xl overflow-hidden">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(242,183,7,0.15),transparent_70%)]" />
-            
-            <div className="relative">
-              <h2 className="font-display text-4xl md:text-5xl font-bold mb-6">
-                Ready to Enhance Your Safety?
-              </h2>
-              <p className="text-steel text-lg mb-8 max-w-2xl mx-auto">
-                Start scanning chemical labels and build your Hazmon collection today
-              </p>
-              
-              <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                <Link href="/scan">
-                  <Button size="lg" className="text-base px-10 group">
-                    <Target size={18} />
-                    Try Free Scanner
-                    <Sparkles size={16} className="group-hover:rotate-12 transition-transform" />
-                  </Button>
-                </Link>
-                
-                <Link href="/login">
-                  <Button size="lg" variant="outline" className="text-base px-10 border-white/20 hover:border-hazard/40">
-                    <ShieldCheck size={18} />
-                    Workplace Login
-                  </Button>
-                </Link>
-              </div>
+          <span className="font-hand text-lg text-[#B8481E] border border-dashed border-[#B8481E]/60 rounded-full px-4 py-1">
+            entry 001 — new in the field kit
+          </span>
+        </motion.div>
 
-              <div className="flex items-center justify-center gap-6 mt-8 text-sm text-steel flex-wrap">
-                <div className="flex items-center gap-2">
-                  <CheckCircle size={16} className="text-safe" />
-                  No account required
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle size={16} className="text-safe" />
-                  100% Private
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle size={16} className="text-safe" />
-                  Works offline
-                </div>
-              </div>
-            </div>
+        <motion.h1
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: 0.05 }}
+          className="font-display font-semibold text-4xl md:text-6xl leading-[1.08] mb-6 max-w-3xl"
+        >
+          Read the label before it
+          <br />
+          reads <span className="relative inline-block">
+            you.
+            <HandUnderline className="absolute -bottom-2 left-0 w-full text-[#B8481E]" />
+          </span>
+        </motion.h1>
+
+        <motion.p
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: 0.12 }}
+          className="text-[#5B5548] text-lg max-w-xl leading-relaxed mb-10"
+        >
+          Hazmon turns a phone camera into a hazard label reader. Scan a
+          chemical symbol, understand what it means, and know what to wear
+          before you touch anything — even when the label is torn, faded,
+          or in a language you don't read.
+        </motion.p>
+
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.55, delay: 0.18 }}
+          className="flex flex-col sm:flex-row gap-4 mb-20"
+        >
+          <Link
+            href="/scan"
+            className="inline-flex items-center justify-center gap-2 rounded-md bg-[#1C1A16] text-[#F7F4EC] px-6 py-3 font-medium text-sm hover:bg-[#3A362E] transition-colors"
+          >
+            <QrCode size={16} />
+            Scan a label
+            <ArrowRight size={16} />
+          </Link>
+          <Link
+            href="/login"
+            className="inline-flex items-center justify-center gap-2 rounded-md border border-[#1C1A16]/25 px-6 py-3 font-medium text-sm hover:border-[#1C1A16] transition-colors"
+          >
+            <ShieldCheck size={16} />
+            Team dashboard
+          </Link>
+        </motion.div>
+
+        {/* pillars — logbook entry cards, dashed hand-drawn borders */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {pillars.map((pillar, i) => {
+            const Icon = pillar.icon;
+            return (
+              <motion.div
+                key={pillar.title}
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5, delay: 0.24 + i * 0.08 }}
+              >
+                <Link href={pillar.href} className="group block h-full">
+                  <div className="h-full rounded-sm border border-dashed border-[#1C1A16]/30 bg-[#FBF9F3] p-5 hover:border-[#1C1A16]/70 transition-colors relative">
+                    <span className="absolute -top-3 -left-2 font-hand text-xs text-[#8A8478] rotate-[-4deg]">
+                      {pillar.note}
+                    </span>
+                    <div className="w-9 h-9 rounded-sm border border-[#1C1A16]/20 flex items-center justify-center mb-4">
+                      <Icon size={18} strokeWidth={1.75} />
+                    </div>
+                    <h3 className="font-display font-semibold text-base mb-1.5">
+                      {pillar.title}
+                    </h3>
+                    <p className="text-sm text-[#5B5548] leading-relaxed mb-4">
+                      {pillar.description}
+                    </p>
+                    <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                      {pillar.action}
+                      <ArrowUpRight
+                        size={14}
+                        className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform"
+                      />
+                    </span>
+                  </div>
+                </Link>
+              </motion.div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* ---------------- HOW IT WORKS ---------------- */}
+      <section className="relative z-10 px-8 md:px-24 py-20 border-t border-dashed border-[#1C1A16]/20">
+        <div className="max-w-5xl">
+          <p className="font-hand text-[#B8481E] text-lg mb-2 rotate-[-1deg]">
+            how it works
+          </p>
+          <h2 className="font-display font-semibold text-3xl md:text-4xl mb-4 max-w-xl">
+            One scan, four things happen
+          </h2>
+          <p className="text-[#5B5548] text-base max-w-xl mb-14">
+            No points, no leaderboard. Just a shorter path from seeing a
+            symbol to knowing what to do about it.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-8 relative">
+            {gameplayLoop.map((item, i) => {
+              const Icon = item.icon;
+              return (
+                <motion.div
+                  key={item.title}
+                  initial={{ opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.45, delay: i * 0.08 }}
+                  className="relative"
+                >
+                  <span className="font-hand text-2xl text-[#B8481E] block mb-3">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <div className="w-10 h-10 rounded-full border border-[#1C1A16]/25 flex items-center justify-center mb-4">
+                    <Icon size={18} strokeWidth={1.75} />
+                  </div>
+                  <h3 className="font-display font-semibold text-base mb-1.5">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-[#5B5548] leading-relaxed">
+                    {item.detail}
+                  </p>
+                  {i < gameplayLoop.length - 1 && (
+                    <ArrowRight
+                      size={16}
+                      className="hidden md:block absolute top-1 -right-5 text-[#1C1A16]/25"
+                    />
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- HAZARD REFERENCE ---------------- */}
+      <section className="relative z-10 px-8 md:px-24 py-20 border-t border-dashed border-[#1C1A16]/20">
+        <div className="max-w-5xl">
+          <p className="font-hand text-[#B8481E] text-lg mb-2 rotate-[-1deg]">
+            what it recognizes
+          </p>
+          <h2 className="font-display font-semibold text-3xl md:text-4xl mb-4 max-w-xl">
+            All nine GHS hazard classes, explained plainly
+          </h2>
+          <p className="text-[#5B5548] text-base max-w-xl mb-12">
+            Every pictogram in the Globally Harmonized System maps to a
+            hazard class, a signal word, and a specific precaution. Hazmon
+            recognizes all nine — here's what each one actually means.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {hazardClasses.map((h, i) => {
+              const Icon = h.icon;
+              const rotations = ["-rotate-1", "rotate-1", "-rotate-[0.5deg]"];
+              const isDanger = h.signalWord === "Danger";
+              return (
+                <motion.div
+                  key={h.category}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  whileInView={{ opacity: 1, scale: 1 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.35, delay: i * 0.05 }}
+                  className={`border border-dashed border-[#1C1A16]/30 rounded-sm p-4 bg-[#FBF9F3] ${rotations[i % rotations.length]}`}
+                >
+                  <div className="flex items-start justify-between mb-3">
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center border-2 border-dashed flex-shrink-0"
+                      style={{
+                        borderColor: isDanger ? "#B8481E" : "#1C1A16",
+                        backgroundColor: isDanger ? "#B8481E12" : "#1C1A1608",
+                      }}
+                    >
+                      <Icon
+                        size={19}
+                        strokeWidth={1.6}
+                        className={isDanger ? "text-[#B8481E]" : "text-[#1C1A16]/70"}
+                      />
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-0.5 flex-shrink-0 ${
+                        isDanger
+                          ? "bg-[#B8481E] text-[#F7F4EC]"
+                          : "border border-[#1C1A16]/40 text-[#5B5548]"
+                      }`}
+                    >
+                      {h.signalWord}
+                    </span>
+                  </div>
+
+                  <p className="font-hand text-[#B8481E] text-xs mb-0.5">
+                    {h.pictogramCode}
+                  </p>
+                  <h3 className="font-display font-semibold text-base mb-1.5">
+                    {h.title}
+                  </h3>
+                  <p className="text-xs text-[#5B5548] leading-relaxed mb-2">
+                    {h.plainMeaning}
+                  </p>
+                  <p className="text-[10px] text-[#1C1A16]/50 font-mono border-t border-dashed border-[#1C1A16]/15 pt-2">
+                    {h.hCode} — {h.hStatement}
+                  </p>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- FAQ ---------------- */}
+      <section className="relative z-10 px-8 md:px-24 py-20 border-t border-dashed border-[#1C1A16]/20">
+        <div className="max-w-2xl">
+          <p className="font-hand text-[#B8481E] text-lg mb-2 rotate-[-1deg]">
+            questions
+          </p>
+          <h2 className="font-display font-semibold text-3xl md:text-4xl mb-10">
+            Before you scan
+          </h2>
+
+          <div className="space-y-0 divide-y divide-dashed divide-[#1C1A16]/20 border-t border-b border-dashed border-[#1C1A16]/20">
+            {faqs.map((item, i) => (
+              <motion.details
+                key={item.q}
+                initial={{ opacity: 0 }}
+                whileInView={{ opacity: 1 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.35, delay: i * 0.05 }}
+                className="group py-5"
+              >
+                <summary className="list-none cursor-pointer flex items-start justify-between gap-4">
+                  <span className="font-medium text-[#1C1A16] leading-snug">
+                    {item.q}
+                  </span>
+                  <ArrowRight
+                    size={16}
+                    className="shrink-0 mt-1 text-[#8A8478] group-open:rotate-90 transition-transform"
+                  />
+                </summary>
+                <p className="text-sm text-[#5B5548] mt-3 leading-relaxed pr-8">
+                  {item.a}
+                </p>
+              </motion.details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ---------------- CLOSING CTA ---------------- */}
+      <section className="relative z-10 px-8 md:px-24 py-24 border-t border-dashed border-[#1C1A16]/20">
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5 }}
+          className="max-w-2xl"
+        >
+          <h2 className="font-display font-semibold text-3xl md:text-4xl mb-4 leading-tight">
+            The next label you see,
+            <br />
+            scan it before you guess.
+          </h2>
+          <p className="text-[#5B5548] text-base mb-8">
+            Free to use in the field. No account needed to scan — sign in
+            only if you're managing a team.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-4 mb-10">
+            <Link
+              href="/scan"
+              className="inline-flex items-center justify-center gap-2 rounded-md bg-[#1C1A16] text-[#F7F4EC] px-6 py-3 font-medium text-sm hover:bg-[#3A362E] transition-colors"
+            >
+              <Target size={16} />
+              Scan now
+            </Link>
+            <Link
+              href="/login"
+              className="inline-flex items-center justify-center gap-2 rounded-md border border-[#1C1A16]/25 px-6 py-3 font-medium text-sm hover:border-[#1C1A16] transition-colors"
+            >
+              <ShieldCheck size={16} />
+              Worker sign-in
+            </Link>
+          </div>
+
+          <div className="flex items-center gap-6 text-sm text-[#5B5548] flex-wrap font-hand text-base">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={15} className="text-[#3D6B4F]" />
+              runs on your device
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={15} className="text-[#3D6B4F]" />
+              reads damaged labels
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={15} className="text-[#3D6B4F]" />
+              keeps a field log
+            </span>
           </div>
         </motion.div>
       </section>
     </main>
+  );
+}
+
+/** Hand-drawn underline stroke, drawn as SVG so it reads as ink, not CSS border. */
+function HandUnderline({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 200 12"
+      preserveAspectRatio="none"
+      className={className}
+      style={{ height: 10 }}
+    >
+      <path
+        d="M2 8 C 40 2, 90 10, 130 5 C 155 2, 175 7, 198 4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="4"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
