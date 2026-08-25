@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X, ScanLine, Trophy, ShieldCheck } from 'lucide-react';
@@ -32,12 +33,14 @@ export default function Navbar() {
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-2 group">
-            <div className="w-8 h-8 rounded-md bg-hazard flex items-center justify-center font-display font-bold text-ink border border-ink/10">
-              C
-            </div>
-            <span className="font-display font-bold text-lg text-ink group-hover:text-ink/70 transition-colors">
-              ChemSafe
-            </span>
+            <Image
+              src="/chemsafe-logo.png"
+              alt="ChemSafe"
+              width={176}
+              height={96}
+              priority
+              className="h-10 w-auto object-contain transition-transform group-hover:scale-105"
+            />
           </Link>
 
           {/* Desktop Navigation */}
@@ -45,12 +48,12 @@ export default function Navbar() {
             {navLinks.map((link) => {
               const Icon = link.icon;
               const isActive = pathname === link.href;
-              
+
               return (
                 <Link key={link.href} href={link.href}>
                   <button
                     className={`
-                      px-4 py-2 rounded-md font-medium text-sm transition-all
+                      px-4 py-2 rounded-md font-display text-base transition-all
                       flex items-center gap-2
                       ${
                         isActive
@@ -65,10 +68,10 @@ export default function Navbar() {
                 </Link>
               );
             })}
-            
+
             <div className="ml-2 pl-4 border-l border-dashed border-ink/20">
               <Link href="/login">
-                <Button size="sm" variant="outline" className="border-dashed border-ink/30 text-ink hover:bg-ink/5 hover:border-ink/60 bg-transparent rounded-md shadow-none">
+                <Button size="sm" variant="outline" className="font-display border-dashed border-ink/30 text-ink hover:bg-ink/5 hover:border-ink/60 bg-transparent rounded-md shadow-none">
                   <ShieldCheck size={16} />
                   Login
                 </Button>
@@ -105,13 +108,13 @@ export default function Navbar() {
               {navLinks.map((link) => {
                 const Icon = link.icon;
                 const isActive = pathname === link.href;
-                
+
                 return (
                   <Link key={link.href} href={link.href}>
                     <button
                       onClick={() => setMobileMenuOpen(false)}
                       className={`
-                        w-full px-4 py-3 rounded-md font-medium text-sm transition-all
+                        w-full px-4 py-3 rounded-md font-display text-base transition-all
                         flex items-center gap-3
                         ${
                           isActive
@@ -126,12 +129,12 @@ export default function Navbar() {
                   </Link>
                 );
               })}
-              
+
               <div className="pt-4 mt-2 border-t border-dashed border-ink/20">
                 <Link href="/login">
                   <Button
                     onClick={() => setMobileMenuOpen(false)}
-                    className="w-full border-dashed border-ink/30 text-ink hover:bg-ink/5 bg-transparent rounded-md shadow-none"
+                    className="font-display w-full border-dashed border-ink/30 text-ink hover:bg-ink/5 bg-transparent rounded-md shadow-none"
                     variant="outline"
                   >
                     <ShieldCheck size={16} />
