@@ -7,6 +7,7 @@ import { ScanGrid } from "@/components/ui/scan-grid";
 import { TextReveal } from "@/components/ui/text-reveal";
 import { AnimatedGradient } from "@/components/ui/animated-gradient";
 import { FloatingIcons } from "@/components/ui/floating-icons";
+import { FeatureCard } from "@/components/ui/feature-card";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,99 +15,68 @@ import {
   ArrowUpRight, 
   ScanLine, 
   ShieldCheck, 
+  Zap, 
+  Lock, 
   Eye, 
-  Lock,
-  Trophy,
-  Target,
-  QrCode,
-  Camera,
-  Shield,
-  AlertTriangle,
-  Check,
+  Globe,
   CheckCircle,
   Sparkles,
   ArrowRight,
-  Flame,
-  Zap
+  Trophy,
+  Target
 } from "lucide-react";
 
-const pillars = [
+const features = [
   {
-    icon: ScanLine,
-    title: "GHS Lens",
-    description: "Deteksi simbol bahaya secara real-time langsung dari kamera browser.",
-    action: "Mulai scan",
-    href: "/scan"
+    icon: Eye,
+    title: "Real-time Detection",
+    description: "Instantly identify GHS pictograms with AI-powered computer vision",
+    gradient: "from-hazard/20 to-yellow-500/10"
   },
   {
-    icon: Trophy,
-    title: "Hazmon Progress",
-    description: "Setiap scan menambah koleksi Hazmon untuk memperkuat literasi keselamatan.",
-    action: "Lihat Hazdex",
-    href: "/worker/hazdex"
+    icon: Lock,
+    title: "Privacy First",
+    description: "All processing happens on your device. Your images never leave your browser",
+    gradient: "from-safe/20 to-green-500/10"
+  },
+  {
+    icon: Zap,
+    title: "Lightning Fast",
+    description: "Optimized ONNX models deliver results in milliseconds",
+    gradient: "from-blue-500/20 to-cyan-500/10"
   },
   {
     icon: ShieldCheck,
-    title: "PPE Guardian",
-    description: "Monitoring zona kerja dan kepatuhan APD untuk tim di lapangan.",
-    action: "Ke dashboard",
-    href: "/login"
-  },
-];
-
-const gameplayLoop = [
-  {
-    icon: Camera,
-    title: "Capture",
-    detail: "Arahkan kamera ke label GHS"
+    title: "Workplace Safety",
+    description: "Live PPE monitoring and automated compliance for teams",
+    gradient: "from-purple-500/20 to-pink-500/10"
   },
   {
-    icon: Eye,
-    title: "Recognize",
-    detail: "GHS Lens membaca simbol dan tingkat risiko"
+    icon: Globe,
+    title: "Works Everywhere",
+    description: "Browser-based, no installation required",
+    gradient: "from-orange-500/20 to-red-500/10"
   },
   {
     icon: Trophy,
-    title: "Unlock",
-    detail: "Hazmon baru terbuka di Hazdex"
-  },
-  {
-    icon: Shield,
-    title: "Protect",
-    detail: "Sistem memberi arahan APD dan briefing zona"
+    title: "Gamified Learning",
+    description: "Collect Hazmons and master chemical safety",
+    gradient: "from-indigo-500/20 to-purple-500/10"
   }
 ];
 
 const hazmons = [
-  { name: "Ignivore", type: "Flammable", icon: Flame, tone: "from-rose-500/20 to-orange-500/10", accent: "text-rose-300" },
-  { name: "Oxidrax", type: "Oxidizing", icon: Zap, tone: "from-amber-500/20 to-yellow-500/10", accent: "text-amber-300" },
-  { name: "Detonyx", type: "Explosive", icon: AlertTriangle, tone: "from-orange-500/20 to-red-500/10", accent: "text-orange-300" },
-  { name: "Corrolith", type: "Corrosive", icon: Lock, tone: "from-emerald-500/20 to-teal-500/10", accent: "text-emerald-300" },
-  { name: "Venomask", type: "Toxic", icon: Shield, tone: "from-violet-500/20 to-fuchsia-500/10", accent: "text-violet-300" },
-];
-
-const faqs = [
-  {
-    q: "Apa itu Hazmon di platform ini?",
-    a: "Hazmon adalah mode gamifikasi dari hasil deteksi GHS. Setiap kategori bahaya punya karakter berbeda untuk membantu pekerja mengingat risiko dan tindakan aman lebih cepat."
-  },
-  {
-    q: "GHS Lens dipakai untuk apa?",
-    a: "GHS Lens memindai label simbol bahaya kimia menggunakan kamera. Setelah simbol terdeteksi, sistem menampilkan konteks risiko, rekomendasi APD, dan progres Hazdex kamu."
-  },
-  {
-    q: "Apakah cocok untuk tim operasional?",
-    a: "Iya. Worker bisa check-in zona, menerima safety briefing, dipantau PPE compliance, lalu dapat alert saat ada potensi pelanggaran."
-  },
-  {
-    q: "Apakah data kamera dikirim keluar perangkat?",
-    a: "Untuk mode scanner browser, inferensi dirancang berjalan di sisi klien sehingga alur lebih privat dan cepat untuk penggunaan harian."
-  }
+  { name: "Ignivore", type: "Flammable", icon: "🔥", color: "from-red-500 to-orange-500" },
+  { name: "Oxidrax", type: "Oxidizing", icon: "⚡", color: "from-yellow-400 to-yellow-600" },
+  { name: "Detonyx", type: "Explosive", icon: "💥", color: "from-orange-600 to-red-600" },
+  { name: "Corrolith", type: "Corrosive", icon: "🧪", color: "from-green-500 to-teal-600" },
+  { name: "Venomask", type: "Toxic", icon: "☠️", color: "from-purple-600 to-purple-800" },
 ];
 
 export default function Home() {
   return (
     <main className="relative min-h-screen overflow-hidden">
+      {/* Hero Section */}
       <section className="relative min-h-screen flex flex-col items-center justify-center px-6 py-20">
         <ScanGrid />
         <Spotlight />
@@ -121,7 +91,7 @@ export default function Home() {
           >
             <Badge variant="default" className="mb-6 px-4 py-2">
               <Sparkles size={14} className="mr-1" /> 
-              New Feature: Hazmon Safety Mode
+              AI-Powered Chemical Safety
             </Badge>
           </motion.div>
 
@@ -131,10 +101,10 @@ export default function Home() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.1 }}
           >
-            <TextReveal text="Hazmon makes safety" />
+            <TextReveal text="Recognize chemical hazards" />
             <br />
             <TextReveal
-              text="feel like a mission, not a manual"
+              text="the instant your camera sees them"
               className="bg-gradient-to-r from-hazard via-yellow-300 to-hazard bg-clip-text text-transparent"
             />
           </motion.h1>
@@ -145,8 +115,8 @@ export default function Home() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.2 }}
           >
-            Hazmon menyatukan GHS Lens, koleksi Hazdex, dan arahan PPE dalam satu alur kerja.
-            Tujuannya sederhana: deteksi cepat, belajar lebih nempel, dan kerja tetap aman.
+            Detect GHS hazard pictograms in real-time using advanced AI—directly in your browser. 
+            Collect Hazmons to master chemical safety. No photos leave your device.
           </motion.p>
 
           <motion.div 
@@ -157,8 +127,8 @@ export default function Home() {
           >
             <Link href="/scan">
               <Button size="lg" className="text-base px-8 group">
-                <QrCode size={18} />
-                Coba GHS Lens
+                <ScanLine size={18} />
+                Start Scanning Free
                 <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
               </Button>
             </Link>
@@ -166,44 +136,70 @@ export default function Home() {
             <Link href="/login">
               <Button size="lg" variant="outline" className="text-base px-8 group border-white/20 hover:border-hazard/40">
                 <ShieldCheck size={18} />
-                Masuk Dashboard Tim
+                Workplace Safety
                 <ArrowUpRight size={16} className="group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
               </Button>
             </Link>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 w-full max-w-5xl">
-            {pillars.map((pillar, index) => {
-              const Icon = pillar.icon;
-              return (
-                <motion.div
-                  key={pillar.title}
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.6, delay: 0.4 + index * 0.1 }}
-                >
-                  <Link href={pillar.href}>
-                    <Card className="group h-full border-white/10 bg-ink/60 hover:border-hazard/40 transition-all duration-300">
-                      <CardHeader className="space-y-3">
-                        <div className="w-10 h-10 rounded-lg bg-hazard/10 flex items-center justify-center">
-                          <Icon className="text-hazard" size={20} />
-                        </div>
-                        <CardTitle className="text-lg">{pillar.title}</CardTitle>
-                        <CardDescription>{pillar.description}</CardDescription>
-                        <p className="text-sm text-paper flex items-center gap-2">
-                          {pillar.action}
-                          <ArrowUpRight size={14} className="opacity-70 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-                        </p>
-                      </CardHeader>
-                    </Card>
-                  </Link>
-                </motion.div>
-              );
-            })}
+          {/* Quick Action Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-3xl">
+            <motion.div
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.6, delay: 0.4 }}
+            >
+              <Link href="/scan">
+                <Card className="group h-full p-1 hover:border-hazard/40 transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(242,183,7,0.3)]">
+                  <CardHeader className="p-6">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="p-2 rounded-lg bg-hazard/10">
+                        <ScanLine className="text-hazard" size={24} />
+                      </div>
+                      <ArrowUpRight
+                        size={18}
+                        className="text-steel group-hover:text-hazard group-hover:translate-x-1 group-hover:-translate-y-1 transition-all"
+                      />
+                    </div>
+                    <CardTitle className="text-xl mb-2">Household Scanner</CardTitle>
+                    <CardDescription className="text-base">
+                      Check cleaning products or chemicals at home. Instant results, no account needed.
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              </Link>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.6, delay: 0.5 }}
+            >
+              <Link href="/login">
+                <Card className="group h-full p-1 hover:border-safe/40 transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(46,204,113,0.3)]">
+                  <CardHeader className="p-6">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="p-2 rounded-lg bg-safe/10">
+                        <ShieldCheck className="text-safe" size={24} />
+                      </div>
+                      <ArrowUpRight
+                        size={18}
+                        className="text-steel group-hover:text-safe group-hover:translate-x-1 group-hover:-translate-y-1 transition-all"
+                      />
+                    </div>
+                    <CardTitle className="text-xl mb-2">Workplace Safety Suite</CardTitle>
+                    <CardDescription className="text-base">
+                      Zone assessment, PPE tracking, and live compliance monitoring for teams.
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+              </Link>
+            </motion.div>
           </div>
         </div>
       </section>
 
+      {/* Features Section */}
       <section className="relative py-20 px-6 border-t border-white/10">
         <AnimatedGradient />
         <div className="relative z-10 max-w-6xl mx-auto">
@@ -214,45 +210,27 @@ export default function Home() {
             transition={{ duration: 0.6 }}
             className="text-center mb-16"
           >
-            <Badge className="mb-4 bg-white/5 border border-white/10">
+            <Badge className="mb-4">
               <Sparkles size={14} className="mr-1" />
-              Gameplay Loop
+              Features
             </Badge>
             <h2 className="font-display text-3xl md:text-5xl font-bold mb-4">
-              Satu Alur Untuk Scan, Belajar, dan Patuh PPE
+              Everything You Need for Chemical Safety
             </h2>
             <p className="text-steel text-lg max-w-2xl mx-auto">
-              Tanpa angka gimmick, tanpa testimonial palsu. Cuma alur yang relevan untuk safety harian.
+              Advanced AI technology meets intuitive design
             </p>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-            {gameplayLoop.map((item, index) => {
-              const Icon = item.icon;
-              return (
-                <motion.div
-                  key={item.title}
-                  initial={{ opacity: 0, y: 20 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.5, delay: index * 0.08 }}
-                >
-                  <Card className="h-full bg-ink/50 border-white/10 hover:border-white/20 transition-colors">
-                    <CardContent className="pt-6">
-                      <div className="w-11 h-11 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mb-4">
-                        <Icon size={20} className="text-paper" />
-                      </div>
-                      <h3 className="font-display text-lg font-semibold mb-2">{item.title}</h3>
-                      <p className="text-sm text-steel">{item.detail}</p>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              );
-            })}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {features.map((feature, index) => (
+              <FeatureCard key={index} {...feature} delay={index * 0.1} />
+            ))}
           </div>
         </div>
       </section>
 
+      {/* Hazmon Collection Section */}
       <section className="relative py-20 px-6 border-t border-white/10">
         <AnimatedGradient />
         <div className="relative z-10 max-w-6xl mx-auto">
@@ -265,18 +243,19 @@ export default function Home() {
           >
             <Badge className="mb-4 bg-gradient-to-r from-hazard/20 to-purple-500/20">
               <Trophy size={14} className="mr-1" />
-              Hazmon Collection
+              Gamified Learning
             </Badge>
             <h2 className="font-display text-3xl md:text-5xl font-bold mb-4">
-              Card Hazmon Lebih Rapi, Fokus, dan Mudah Dibaca
+              Collect Hazmons, Master Chemical Safety
             </h2>
             <p className="text-steel text-lg max-w-2xl mx-auto">
-              Setiap kartu mewakili kategori risiko nyata. Klik kartu untuk melihat konteks bahaya,
-              rekomendasi APD, dan langkah penanganan.
+              Transform hazard recognition into an engaging journey. Each GHS scan unlocks 
+              a unique Hazmon character with real safety information.
             </p>
           </motion.div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-12">
+          {/* Hazmon Preview Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-12">
             {hazmons.map((hazmon, index) => (
               <motion.div
                 key={hazmon.name}
@@ -286,29 +265,24 @@ export default function Home() {
                 transition={{ duration: 0.4, delay: index * 0.1 }}
                 className="group"
               >
-                <Card className="h-full border-white/10 bg-gradient-to-br from-ink/70 to-ink/40 hover:border-hazard/30 transition-colors">
-                  <CardContent className="pt-6">
-                    <div className="flex items-center justify-between mb-4">
-                      <Badge variant="outline" className="border-white/20 text-xs">
-                        {hazmon.type}
-                      </Badge>
-                      <Target size={14} className="text-steel" />
+                <Card className="border-white/10 hover:border-white/30 transition-all hover:scale-105 cursor-pointer">
+                  <CardContent className="pt-6 text-center">
+                    <div
+                      className={`w-16 h-16 mx-auto mb-3 rounded-full bg-gradient-to-br ${hazmon.color} flex items-center justify-center text-3xl`}
+                    >
+                      {hazmon.icon}
                     </div>
-
-                    <div className={`w-14 h-14 rounded-xl bg-gradient-to-br ${hazmon.tone} border border-white/10 flex items-center justify-center mb-4`}>
-                      <hazmon.icon size={24} className={hazmon.accent} />
-                    </div>
-
-                    <h4 className="font-display font-bold text-paper text-base mb-1">
+                    <h4 className="font-display font-bold text-paper text-sm mb-1">
                       {hazmon.name}
                     </h4>
-                    <p className="text-steel text-sm">Scan untuk unlock insight keselamatan.</p>
+                    <p className="text-steel text-xs">{hazmon.type}</p>
                   </CardContent>
                 </Card>
               </motion.div>
             ))}
           </div>
 
+          {/* How it Works */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -323,7 +297,7 @@ export default function Home() {
                   </div>
                   <h3 className="font-display font-bold text-paper mb-2">1. Scan Label</h3>
                   <p className="text-steel text-sm">
-                    GHS Lens membaca label saat itu juga.
+                    Point your camera at any GHS hazard pictogram
                   </p>
                 </CardContent>
               </Card>
@@ -342,7 +316,7 @@ export default function Home() {
                   </div>
                   <h3 className="font-display font-bold text-paper mb-2">2. Discover Hazmon</h3>
                   <p className="text-steel text-sm">
-                    Hazard yang terdeteksi otomatis masuk ke Hazdex.
+                    Unlock unique character for that hazard type
                   </p>
                 </CardContent>
               </Card>
@@ -361,7 +335,7 @@ export default function Home() {
                   </div>
                   <h3 className="font-display font-bold text-paper mb-2">3. Learn Safety</h3>
                   <p className="text-steel text-sm">
-                    Buka rekomendasi PPE dan panduan tindak lanjut.
+                    View real GHS facts and PPE requirements
                   </p>
                 </CardContent>
               </Card>
@@ -370,46 +344,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="relative py-20 px-6 border-t border-white/10">
-        <AnimatedGradient />
-
-        <div className="relative z-10 max-w-4xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="text-center mb-10"
-          >
-            <Badge className="mb-4 bg-white/5 border border-white/10">
-              <Check size={14} className="mr-1" />
-              FAQ
-            </Badge>
-            <h2 className="font-display text-3xl md:text-4xl font-bold mb-4">Pertanyaan Yang Sering Ditanyakan</h2>
-            <p className="text-steel">Ringkas, langsung ke kebutuhan lapangan.</p>
-          </motion.div>
-
-          <div className="space-y-3">
-            {faqs.map((item, index) => (
-              <motion.details
-                key={item.q}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.4, delay: index * 0.06 }}
-                className="group rounded-xl border border-white/10 bg-ink/50 px-5 py-4"
-              >
-                <summary className="list-none cursor-pointer flex items-center justify-between gap-4">
-                  <span className="font-medium text-paper">{item.q}</span>
-                  <ArrowRight size={16} className="text-steel group-open:rotate-90 transition-transform" />
-                </summary>
-                <p className="text-sm text-steel mt-3 leading-relaxed">{item.a}</p>
-              </motion.details>
-            ))}
-          </div>
-        </div>
-      </section>
-
+      {/* CTA Section */}
       <section className="relative py-32 px-6">
         <AnimatedGradient />
         <FloatingIcons />
@@ -426,17 +361,17 @@ export default function Home() {
             
             <div className="relative">
               <h2 className="font-display text-4xl md:text-5xl font-bold mb-6">
-                Siap Naik Level Bareng Hazmon?
+                Ready to Enhance Your Safety?
               </h2>
               <p className="text-steel text-lg mb-8 max-w-2xl mx-auto">
-                Mulai dari satu scan, lanjutkan jadi kebiasaan kerja aman yang konsisten.
+                Start scanning chemical labels and build your Hazmon collection today
               </p>
               
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
                 <Link href="/scan">
                   <Button size="lg" className="text-base px-10 group">
                     <Target size={18} />
-                    Mulai Sekarang
+                    Try Free Scanner
                     <Sparkles size={16} className="group-hover:rotate-12 transition-transform" />
                   </Button>
                 </Link>
@@ -444,7 +379,7 @@ export default function Home() {
                 <Link href="/login">
                   <Button size="lg" variant="outline" className="text-base px-10 border-white/20 hover:border-hazard/40">
                     <ShieldCheck size={18} />
-                    Masuk Area Worker
+                    Workplace Login
                   </Button>
                 </Link>
               </div>
@@ -452,15 +387,15 @@ export default function Home() {
               <div className="flex items-center justify-center gap-6 mt-8 text-sm text-steel flex-wrap">
                 <div className="flex items-center gap-2">
                   <CheckCircle size={16} className="text-safe" />
-                  Scanner cepat
+                  No account required
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle size={16} className="text-safe" />
-                  Fokus safety nyata
+                  100% Private
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle size={16} className="text-safe" />
-                  Gamifikasi Hazmon
+                  Works offline
                 </div>
               </div>
             </div>
