@@ -45,7 +45,7 @@ export default function ZoneConfirmationDialog({
           {/* Zone Overview */}
           <div className="p-4 bg-hazard/10 border border-hazard/20 rounded-lg">
             <h3 className="font-display font-bold text-lg mb-2">{zoneName}</h3>
-            <p className="text-sm text-steel">
+            <p className="text-sm text-muted">
               Please review all zone details before creating. This information will be provided to workers during check-in.
             </p>
           </div>
@@ -54,16 +54,16 @@ export default function ZoneConfirmationDialog({
           {detections.length > 0 && (
             <div>
               <h3 className="font-display font-semibold text-base mb-3 flex items-center gap-2">
-                <AlertTriangle size={16} className="text-corrosive" />
+                <AlertTriangle size={16} className="text-danger" />
                 Detected Chemical Hazards
               </h3>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                 {detections.map((detection, i) => (
-                  <div key={i} className="p-2 bg-corrosive/10 border border-corrosive/20 rounded text-center">
-                    <p className="text-xs font-medium text-corrosive">
+                  <div key={i} className="p-2 bg-danger/10 border border-danger/20 rounded text-center">
+                    <p className="text-xs font-medium text-danger">
                       {detection.class.replace("GHS_Symbol_", "Symbol ")}
                     </p>
-                    <p className="text-xs text-steel">
+                    <p className="text-xs text-muted">
                       {Math.round(detection.confidence * 100)}% confidence
                     </p>
                   </div>
@@ -90,7 +90,7 @@ export default function ZoneConfirmationDialog({
                 ))}
               </div>
             ) : (
-              <p className="text-steel text-sm italic">No specific PPE requirements</p>
+              <p className="text-muted text-sm italic">No specific PPE requirements</p>
             )}
           </div>
 
@@ -98,30 +98,30 @@ export default function ZoneConfirmationDialog({
           {additionalRequirements && (
             <div>
               <h3 className="font-display font-semibold text-base mb-3">Additional Safety Requirements</h3>
-              <div className="p-3 bg-ink/50 rounded-lg">
+              <div className="p-3 bg-canvas/50 rounded-lg">
                 <p className="text-sm whitespace-pre-wrap">{additionalRequirements}</p>
               </div>
             </div>
           )}
 
           {/* What Happens Next */}
-          <div className="border-t border-white/10 pt-4">
+          <div className="border-t border-line pt-4">
             <h3 className="font-display font-semibold text-base mb-3">What happens after creation:</h3>
-            <div className="space-y-2 text-sm text-steel">
+            <div className="space-y-2 text-sm text-muted">
               <div className="flex items-start gap-2">
-                <CheckCircle2 size={16} className="text-safe mt-0.5 flex-shrink-0" />
+                <CheckCircle2 size={16} className="text-ok mt-0.5 flex-shrink-0" />
                 <p>Zone will be created and available immediately</p>
               </div>
               <div className="flex items-start gap-2">
-                <CheckCircle2 size={16} className="text-safe mt-0.5 flex-shrink-0" />
+                <CheckCircle2 size={16} className="text-ok mt-0.5 flex-shrink-0" />
                 <p>QR code will be generated for worker check-ins</p>
               </div>
               <div className="flex items-start gap-2">
-                <CheckCircle2 size={16} className="text-safe mt-0.5 flex-shrink-0" />
+                <CheckCircle2 size={16} className="text-ok mt-0.5 flex-shrink-0" />
                 <p>Workers will see safety briefing when they scan the QR code</p>
               </div>
               <div className="flex items-start gap-2">
-                <CheckCircle2 size={16} className="text-safe mt-0.5 flex-shrink-0" />
+                <CheckCircle2 size={16} className="text-ok mt-0.5 flex-shrink-0" />
                 <p>You can monitor worker compliance from the admin dashboard</p>
               </div>
             </div>
@@ -129,7 +129,7 @@ export default function ZoneConfirmationDialog({
 
           {/* QR Code Preview */}
           {previewQR && (
-            <div className="border-t border-white/10 pt-4">
+            <div className="border-t border-line pt-4">
               <h3 className="font-display font-semibold text-base mb-3">QR Code Preview</h3>
               <div className="flex justify-center p-4 bg-white rounded-lg">
                 <QRCodeSVG 
@@ -139,14 +139,14 @@ export default function ZoneConfirmationDialog({
                   includeMargin={true}
                 />
               </div>
-              <p className="text-xs text-steel text-center mt-2">
+              <p className="text-xs text-muted text-center mt-2">
                 Actual QR code will be generated after zone creation
               </p>
             </div>
           )}
 
           {/* Action Buttons */}
-          <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-white/10">
+          <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-line">
             <Button 
               onClick={onCancel}
               variant="outline"
@@ -177,7 +177,7 @@ export default function ZoneConfirmationDialog({
             <Button 
               onClick={onConfirm}
               disabled={isCreating}
-              className="flex-1 bg-safe hover:bg-safe/90"
+              className="flex-1 bg-ok hover:bg-ok/90"
             >
               {isCreating ? (
                 <>
@@ -194,8 +194,8 @@ export default function ZoneConfirmationDialog({
           </div>
 
           {/* Important Notice */}
-          <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg p-3">
-            <p className="text-xs text-blue-500">
+          <div className="bg-info/10 border border-info/30 rounded-lg p-3">
+            <p className="text-xs text-info">
               <strong>Important:</strong> Once created, zone settings can be modified but workers already checked-in 
               will need to acknowledge any new requirements. Ensure all details are correct before proceeding.
             </p>

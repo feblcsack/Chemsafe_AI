@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "motion/react";
 import { 
   Camera, 
   Smartphone, 
@@ -48,36 +48,31 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
       icon: Camera,
       title: "Device Camera",
       description: "Use laptop/computer built-in camera or USB webcam",
-      gradient: "from-blue-500/20 to-cyan-500/10",
       recommended: true
     },
     {
       type: "ip_camera" as CameraSourceType,
       icon: Wifi,
       title: "IP Camera",
-      description: "Network camera with HTTP/HTTPS stream",
-      gradient: "from-green-500/20 to-emerald-500/10"
+      description: "Network camera with HTTP/HTTPS stream"
     },
     {
       type: "rtsp" as CameraSourceType,
       icon: Video,
       title: "RTSP Stream",
-      description: "Professional security camera with RTSP protocol",
-      gradient: "from-purple-500/20 to-pink-500/10"
+      description: "Professional security camera with RTSP protocol"
     },
     {
       type: "mjpeg" as CameraSourceType,
       icon: Monitor,
       title: "MJPEG Stream",
-      description: "Motion JPEG stream (common in older IP cameras)",
-      gradient: "from-orange-500/20 to-red-500/10"
+      description: "Motion JPEG stream (common in older IP cameras)"
     },
     {
       type: "http" as CameraSourceType,
       icon: Smartphone,
       title: "Phone Camera",
-      description: "Use phone as IP camera with apps like IP Webcam",
-      gradient: "from-indigo-500/20 to-blue-500/10"
+      description: "Use phone as IP camera with apps like IP Webcam"
     }
   ];
 
@@ -180,7 +175,7 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
     <div className="space-y-6">
       <div>
         <h3 className="font-display font-semibold text-lg mb-2">Select Camera Source</h3>
-        <p className="text-steel text-sm">Choose how you want to stream video for PPE monitoring</p>
+        <p className="text-muted text-sm">Choose how you want to stream video for PPE monitoring</p>
       </div>
 
       {/* Camera Type Selection */}
@@ -199,25 +194,25 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                 className={`cursor-pointer transition-all ${
                   isSelected 
                     ? "border-hazard/50 bg-hazard/10" 
-                    : "border-white/10 hover:border-white/20"
+                    : "border-line hover:border-line-strong"
                 }`}
                 onClick={() => handleSelectType(camera.type)}
               >
                 <CardContent className="pt-5">
-                  <div className={`p-3 rounded-lg bg-gradient-to-br ${camera.gradient} mb-3 inline-block`}>
+                  <div className="mb-3 inline-flex rounded-[var(--radius-control)] border border-line-strong p-3 text-hazard">
                     <Icon size={24} className="text-white" />
                   </div>
                   
                   <div className="flex items-start justify-between mb-2">
                     <h4 className="font-display font-semibold text-sm">{camera.title}</h4>
                     {camera.recommended && (
-                      <Badge className="bg-safe/20 text-safe border-safe/30 text-xs">
+                      <Badge className="bg-ok/20 text-ok border-ok/30 text-xs">
                         Recommended
                       </Badge>
                     )}
                   </div>
                   
-                  <p className="text-steel text-xs">{camera.description}</p>
+                  <p className="text-muted text-xs">{camera.description}</p>
                   
                   {isSelected && (
                     <motion.div
@@ -261,7 +256,7 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                       <select
                         value={selectedDevice}
                         onChange={(e) => setSelectedDevice(e.target.value)}
-                        className="w-full p-2 rounded border border-white/20 bg-white/5"
+                        className="w-full p-2 rounded border border-line-strong bg-raised"
                         disabled={enumeratingDevices}
                       >
                         {enumeratingDevices ? (
@@ -279,23 +274,23 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                     </div>
 
                     {enumeratingDevices && (
-                      <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded text-sm flex items-center gap-2">
+                      <div className="p-3 bg-info/10 border border-info/30 rounded text-sm flex items-center gap-2">
                         <Loader2 className="animate-spin" size={16} />
-                        <p className="text-blue-400">
+                        <p className="text-info">
                           Requesting camera permission...
                         </p>
                       </div>
                     )}
 
                     {!enumeratingDevices && availableDevices.length === 0 && (
-                      <div className="p-3 bg-red-500/10 border border-red-500/20 rounded text-sm space-y-2">
-                        <p className="text-red-400 font-medium">
+                      <div className="p-3 bg-danger/10 border border-danger/25 rounded text-sm space-y-2">
+                        <p className="text-danger font-medium">
                           ⚠️ No cameras detected or permission denied
                         </p>
-                        <p className="text-steel text-xs">
+                        <p className="text-muted text-xs">
                           Please check:
                         </p>
-                        <ul className="text-steel text-xs space-y-1 ml-4 list-disc">
+                        <ul className="text-muted text-xs space-y-1 ml-4 list-disc">
                           <li>Camera is connected and working</li>
                           <li>Browser has permission to access camera</li>
                           <li>No other app is using the camera</li>
@@ -312,9 +307,9 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                     )}
 
                     {!enumeratingDevices && availableDevices.length > 0 && (
-                      <div className="p-3 bg-green-500/10 border border-green-500/20 rounded text-sm flex items-center gap-2">
-                        <CheckCircle size={16} className="text-green-400" />
-                        <p className="text-green-400">
+                      <div className="p-3 bg-fg/[0.05] border border-fg/15 rounded text-sm flex items-center gap-2">
+                        <CheckCircle size={16} className="text-ok" />
+                        <p className="text-ok">
                           ✓ {availableDevices.length} camera{availableDevices.length > 1 ? 's' : ''} detected
                         </p>
                       </div>
@@ -358,8 +353,8 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                         animate={{ opacity: 1, y: 0 }}
                         className={`p-3 rounded border flex items-center gap-2 text-sm ${
                           testResult === "success"
-                            ? "bg-safe/10 border-safe/20 text-safe"
-                            : "bg-corrosive/10 border-corrosive/20 text-corrosive"
+                            ? "bg-ok/10 border-ok/20 text-ok"
+                            : "bg-danger/10 border-danger/20 text-danger"
                         }`}
                       >
                         {testResult === "success" ? (
@@ -377,14 +372,14 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                     )}
 
                     {/* Example URLs */}
-                    <div className="p-3 bg-white/5 rounded">
+                    <div className="p-3 bg-raised rounded">
                       <p className="text-xs font-semibold mb-2">Example URLs:</p>
                       <div className="space-y-1">
                         {exampleUrls[selectedType].map((example, i) => (
                           <button
                             key={i}
                             onClick={() => setCameraUrl(example)}
-                            className="block text-xs text-steel hover:text-hazard font-mono bg-black/20 px-2 py-1 rounded hover:bg-black/30 transition-colors w-full text-left"
+                            className="block text-xs text-muted hover:text-hazard font-mono bg-black/20 px-2 py-1 rounded hover:bg-black/30 transition-colors w-full text-left"
                           >
                             {example}
                           </button>
@@ -393,27 +388,27 @@ export default function CameraSourceSelector({ onSourceSelected, currentSource }
                     </div>
 
                     {/* Setup Tips */}
-                    <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded text-xs space-y-1">
-                      <p className="font-semibold text-blue-400 mb-1">Setup Tips:</p>
+                    <div className="p-3 bg-info/10 border border-info/30 rounded text-xs space-y-1">
+                      <p className="font-semibold text-info mb-1">Setup Tips:</p>
                       {selectedType === "http" && (
                         <>
-                          <p className="text-steel">• Install "IP Webcam" on Android or "EpocCam" on iOS</p>
-                          <p className="text-steel">• Connect phone to same WiFi network</p>
-                          <p className="text-steel">• Start server and use displayed URL</p>
+                          <p className="text-muted">• Install "IP Webcam" on Android or "EpocCam" on iOS</p>
+                          <p className="text-muted">• Connect phone to same WiFi network</p>
+                          <p className="text-muted">• Start server and use displayed URL</p>
                         </>
                       )}
                       {selectedType === "rtsp" && (
                         <>
-                          <p className="text-steel">• Format: rtsp://[username]:[password]@[ip]:[port]/[path]</p>
-                          <p className="text-steel">• Default port is usually 554</p>
-                          <p className="text-steel">• Check camera documentation for exact path</p>
+                          <p className="text-muted">• Format: rtsp://[username]:[password]@[ip]:[port]/[path]</p>
+                          <p className="text-muted">• Default port is usually 554</p>
+                          <p className="text-muted">• Check camera documentation for exact path</p>
                         </>
                       )}
                       {(selectedType === "ip_camera" || selectedType === "mjpeg") && (
                         <>
-                          <p className="text-steel">• Find camera IP using router admin panel</p>
-                          <p className="text-steel">• Check camera's web interface for stream URL</p>
-                          <p className="text-steel">• Ensure camera and server are on same network</p>
+                          <p className="text-muted">• Find camera IP using router admin panel</p>
+                          <p className="text-muted">• Check camera's web interface for stream URL</p>
+                          <p className="text-muted">• Ensure camera and server are on same network</p>
                         </>
                       )}
                     </div>

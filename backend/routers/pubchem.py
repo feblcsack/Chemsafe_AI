@@ -13,23 +13,16 @@ Hardening in this version:
     API being down.
 """
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import httpx
 import asyncio
 import logging
-import os
-from supabase import create_client, Client
+from urllib.parse import quote
+
+from db import supabase
 
 router = APIRouter()
 logger = logging.getLogger("pubchem")
-
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-    if SUPABASE_URL and SUPABASE_SERVICE_KEY
-    else None
-)
 
 PUBCHEM_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
 REQUEST_TIMEOUT_S = 8.0
@@ -117,7 +110,9 @@ GHS_CLASS_INFO = {
 
 
 class LookupRequest(BaseModel):
-    ghs_classes: list[str] = []
+    ghs_classes: list[str] = Field(default_factory=list)
+    # May carry raw OCR text from a label; truncated in the handler rather
+    # than rejected so a long OCR read never fails the lookup.
     product_name_text: str | None = None
 
 
@@ -140,13 +135,13 @@ async def lookup(req: LookupRequest):
     source = "static_only"
 
     if req.product_name_text:
-        query = req.product_name_text.lower().strip()
+        query = req.product_name_text.lower().strip()[:200]
 
         cache_hit = None
         if supabase:
             try:
-                cache_hit = (
-                    supabase.table("pubchem_cache").select("*").eq("query_text", query).execute()
+                cache_hit = await asyncio.to_thread(
+                    lambda: supabase.table("pubchem_cache").select("response_json").eq("query_text", query).limit(1).execute()
                 )
             except Exception as e:
                 logger.warning(f"Supabase cache read failed: {e}")
@@ -160,9 +155,10 @@ async def lookup(req: LookupRequest):
                 source = "live"
                 if supabase:
                     try:
-                        supabase.table("pubchem_cache").insert(
-                            {"query_text": query, "response_json": pubchem_compound}
-                        ).execute()
+                        row = {"query_text": query, "response_json": pubchem_compound}
+                        await asyncio.to_thread(
+                            lambda: supabase.table("pubchem_cache").insert(row).execute()
+                        )
                     except Exception as e:
                         logger.warning(f"Supabase cache write failed: {e}")
             else:
@@ -202,7 +198,7 @@ class _NotFoundError(Exception):
 async def _query_pubchem(name: str) -> dict:
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S) as client:
         try:
-            cid_resp = await client.get(f"{PUBCHEM_BASE}/compound/name/{name}/cids/JSON")
+            cid_resp = await client.get(f"{PUBCHEM_BASE}/compound/name/{quote(name, safe='')}/cids/JSON")
         except (httpx.TimeoutException, httpx.ConnectError) as e:
             raise _RetryableError(str(e))
 

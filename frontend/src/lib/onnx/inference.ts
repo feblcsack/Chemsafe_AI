@@ -1,8 +1,9 @@
 /**
  * Client-side GHS pictogram detection using onnxruntime-web.
  *
- * IMPORTANT: onnxruntime-web is loaded via a <script> tag from CDN (see
- * app/layout.tsx), NOT imported as an npm module. Its bundle ships
+ * IMPORTANT: onnxruntime-web is loaded via a <script> tag from CDN, injected
+ * on demand by loadOrt() the first time a scanner needs it (it used to be a
+ * beforeInteractive tag on every page), NOT imported as an npm module. Its bundle ships
  * pre-minified .mjs worker/threading loader files that use `import.meta`
  * in a way that breaks Next.js's webpack build when pulled into the
  * module graph — this is a known incompatibility, not something fixable
@@ -23,14 +24,34 @@ declare global {
   }
 }
 
-function getOrt(): typeof OrtTypes {
-  if (typeof window === "undefined" || !window.ort) {
-    throw new Error(
-      "onnxruntime-web hasn't loaded yet. Make sure the CDN <Script> tag in " +
-        "app/layout.tsx has finished loading before calling detectGHS()."
-    );
+const ORT_VERSION = "1.19.2";
+const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+
+let ortPromise: Promise<typeof OrtTypes> | null = null;
+
+/** Injects the ORT script once and resolves with window.ort. */
+export function loadOrt(): Promise<typeof OrtTypes> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("onnxruntime-web can only load in the browser."));
   }
-  return window.ort;
+  if (window.ort) return Promise.resolve(window.ort);
+  if (!ortPromise) {
+    ortPromise = new Promise<typeof OrtTypes>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `${ORT_BASE}ort.min.js`;
+      script.async = true;
+      script.crossOrigin = "anonymous";
+      script.onload = () =>
+        window.ort ? resolve(window.ort) : reject(new Error("onnxruntime-web failed to initialise."));
+      script.onerror = () => {
+        ortPromise = null; // allow a retry, e.g. after the connection returns
+        script.remove();
+        reject(new Error("Could not download the detection runtime. Check your connection."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return ortPromise;
 }
 
 export const GHS_CLASSES = [
@@ -110,15 +131,19 @@ export function getSession(
   onProgress?: (p: ModelLoadProgress) => void
 ): Promise<OrtTypes.InferenceSession> {
   if (!sessionPromise) {
-    const ort = getOrt();
-    ort.env.wasm.wasmPaths =
-      "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/";
-    sessionPromise = fetchModelWithProgress(MODEL_URL, onProgress).then((buf) =>
-      ort.InferenceSession.create(new Uint8Array(buf), {
-        executionProviders: ["webgpu", "wasm"], // tries WebGPU first, falls back to WASM
-        graphOptimizationLevel: "all",
+    // Runtime script and model download start in parallel.
+    sessionPromise = Promise.all([loadOrt(), fetchModelWithProgress(MODEL_URL, onProgress)])
+      .then(([ort, buf]) => {
+        ort.env.wasm.wasmPaths = ORT_BASE;
+        return ort.InferenceSession.create(new Uint8Array(buf), {
+          executionProviders: ["webgpu", "wasm"], // tries WebGPU first, falls back to WASM
+          graphOptimizationLevel: "all",
+        });
       })
-    );
+      .catch((err) => {
+        sessionPromise = null; // don't cache a failure forever
+        throw err;
+      });
   }
   // TypeScript now knows sessionPromise is not null here
   return sessionPromise as Promise<OrtTypes.InferenceSession>;
@@ -203,8 +228,8 @@ export async function detectGHS(
 ): Promise<Detection[]> {
   const { confidenceThreshold = 0.35, iouThreshold = 0.45 } = opts;
 
-  const ort = getOrt();
   const session = await getSession();
+  const ort = await loadOrt();
   const { data, scale, padX, padY } = letterboxAndNormalize(img);
 
   const tensor = new ort.Tensor("float32", data, [1, 3, INPUT_SIZE, INPUT_SIZE]);

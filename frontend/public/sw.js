@@ -1,14 +1,14 @@
 // Service Worker for ChemSafe
 // Provides offline support and caching for better performance
 
-// __SW_VERSION__ gets replaced at BUILD TIME (see scripts/inject-sw-version.js,
+// 1795427981893 gets replaced at BUILD TIME (see scripts/inject-sw-version.js,
 // wired into package.json's "build" script) with the current git commit SHA
 // — so the cache automatically invalidates on every deploy, with no manual
-// version bump required. If you ever see the literal text "__SW_VERSION__"
+// version bump required. If you ever see the literal text "1795427981893"
 // still in this file at runtime, the inject script didn't run — check your
 // build command.
-const CACHE_NAME = 'chemsafe-__SW_VERSION__';
-const RUNTIME_CACHE = 'chemsafe-runtime-__SW_VERSION__';
+const CACHE_NAME = 'chemsafe-1795427981893';
+const RUNTIME_CACHE = 'chemsafe-runtime-1795427981893';
 
 // Resources to cache on install — includes the GHS model so it's already
 // warm by the time a first-time user opens the scanner, instead of only
@@ -17,7 +17,8 @@ const PRECACHE_URLS = [
   '/',
   '/scan',
   '/login',
-  '/models/ghs-detector.onnx',
+  // Must match MODEL_URL in src/lib/onnx/inference.ts (the INT8 model).
+  '/models/ghs-detector.int8.onnx',
 ];
 
 // Install event - precache critical resources

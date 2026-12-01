@@ -5,6 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Download, Printer, Copy, Info } from "lucide-react";
+import { sileo } from "sileo";
+
+/** Escape text before it's written into the print window's HTML. */
+const esc = (v: string) =>
+  v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 interface ZoneQRDisplayProps {
   zoneId: string;
@@ -39,9 +44,13 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
     img.src = "data:image/svg+xml;base64," + btoa(svgData);
   }
 
-  function handleCopy() {
-    navigator.clipboard.writeText(zoneId);
-    alert("Zone ID copied to clipboard!");
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(zoneId);
+      sileo.success({ title: "Zone ID copied" });
+    } catch {
+      sileo.error({ title: "Couldn't copy", description: "Select the ID and copy it manually." });
+    }
   }
 
   function handlePrint() {
@@ -51,10 +60,10 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
     printWindow.document.write(`
       <html>
         <head>
-          <title>${zoneName} - QR Code</title>
+          <title>${esc(zoneName)} - QR Code</title>
           <style>
             body { 
-              font-family: Arial, sans-serif; 
+              font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; 
               display: flex; 
               flex-direction: column; 
               align-items: center; 
@@ -78,12 +87,12 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
         <body>
           <div class="qr-container">
             <div class="zone-info">
-              <h1>${zoneName}</h1>
-              <p><strong>Zone ID:</strong> ${zoneId}</p>
+              <h1>${esc(zoneName)}</h1>
+              <p><strong>Zone ID:</strong> ${esc(zoneId)}</p>
               ${requiredPpe.length > 0 ? `
                 <div class="ppe-list">
                   <strong>Required PPE:</strong><br>
-                  ${requiredPpe.map(ppe => `• ${ppe.replace(/_/g, ' ')}`).join('<br>')}
+                  ${requiredPpe.map(ppe => `• ${esc(ppe.replace(/_/g, ' '))}`).join('<br>')}
                 </div>
               ` : ''}
             </div>
@@ -101,10 +110,10 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
   }
 
   return (
-    <Card className="max-w-md mx-auto">
+    <Card className="glass mx-auto w-full max-w-md border-transparent">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">{zoneName}</CardTitle>
-        <p className="text-xs text-steel font-mono">{zoneId}</p>
+        <p className="text-xs text-muted font-mono">{zoneId}</p>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex justify-center p-6 bg-white rounded-md">
@@ -121,7 +130,7 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
         <div className="space-y-3">
           {requiredPpe.length > 0 && (
             <div>
-              <p className="text-xs font-semibold text-steel uppercase tracking-wide mb-1.5">
+              <p className="text-xs font-semibold text-muted uppercase tracking-wide mb-1.5">
                 Required PPE
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -136,7 +145,7 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
 
           {hazardTypes.length > 0 && (
             <div>
-              <p className="text-xs font-semibold text-steel uppercase tracking-wide mb-1.5">
+              <p className="text-xs font-semibold text-muted uppercase tracking-wide mb-1.5">
                 Detected hazards
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -165,7 +174,7 @@ export default function ZoneQRDisplay({ zoneId, zoneName, requiredPpe, hazardTyp
           </Button>
         </div>
 
-        <div className="flex items-start gap-2 text-xs text-steel p-3 bg-white/5 rounded-md border border-white/10">
+        <div className="flex items-start gap-2 text-xs text-muted p-3 bg-raised rounded-md border border-line">
           <Info size={14} className="flex-shrink-0 mt-0.5" />
           <p>Print and post this QR code at the work location. Workers scan it to check in and start PPE monitoring.</p>
         </div>

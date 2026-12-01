@@ -1,306 +1,91 @@
-# ChemSafe - AI-Powered Chemical Safety Platform
+# ChemSafe
 
-<div align="center">
+GHS hazard label recognition on the device, and live PPE compliance monitoring for workplace zones.
 
-![ChemSafe Logo](https://via.placeholder.com/150x150/0f172a/f2b707?text=ChemSafe)
+- **Field workers** scan a chemical label to learn what its pictogram means, check into a zone with its QR code, see the PPE that zone requires, and receive alerts from their supervisor.
+- **Supervisors** assess an area by scanning its chemicals, create zones with required PPE, register cameras, watch compliance live, and alert individual workers.
+- **Anyone** can scan a label at `/scan` without an account. Results are kept in a field log in that browser.
 
-**Real-time GHS hazard detection and PPE compliance monitoring powered by AI**
+Label recognition (ONNX Runtime Web + Tesseract.js) runs in the browser, so label images never leave the device. PPE detection runs on the backend (ONNX Runtime, with an optional OpenVINO path).
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.3-black)](https://nextjs.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Python-3.11-yellow)](https://www.python.org/)
+## Repository layout
 
-[Features](#features) • [Quick Start](#quick-start) • [Documentation](#documentation) • [Deployment](#deployment)
+```
+frontend/        Next.js 16 app (App Router, React 19, Tailwind 4)
+  src/app/         routes: /, /scan, /hazdex, /login, /signup, /admin/*, /worker/*
+  src/components/  feature components; src/components/ui = design-system primitives
+  src/lib/         api client, Supabase clients, ONNX inference, Hazmon services
+  src/proxy.ts     route protection for /admin/* and /worker/*
+  public/models/   GHS detector (ONNX; the INT8 model is the one loaded)
+backend/         FastAPI service
+  routers/         pubchem, zones, scans, analytics, alerts, camera_monitor, ppe_stream, openvino_infer
+  auth.py, db.py   JWT verification + shared Supabase client
+  ppe_engine*.py   PPE inference (ONNX Runtime / OpenVINO), ppe_postprocess.py
+  models/, openvino_assets/   PPE model files
+  tests/           pytest suite
+database/        SQL for Supabase (see database/README.md for order)
+docs/            deployment, guides, development, testing, troubleshooting, security
+PRODUCT.md       product context (users, purpose, principles)
+```
 
-</div>
+## Running locally
 
----
-
-## 🌟 Features
-
-### 🔬 GHS Hazard Detection
-- **AI-Powered Recognition**: Instantly identify 9 GHS pictograms using advanced computer vision
-- **Privacy-First**: All detection runs on-device, images never leave your browser
-- **Safety Score**: Intelligent risk assessment with detailed recommendations
-- **Similar Products**: AI-suggested safer alternatives
-- **PubChem Integration**: Automatic chemical information lookup
-- **Offline Support**: Works without internet connection
-
-### 👷 PPE Compliance Monitoring
-- **Live Detection**: Real-time PPE detection from camera feeds
-- **Multiple Camera Support**: 
-  - Device/USB cameras
-  - IP cameras (HTTP/HTTPS)
-  - RTSP streams
-  - MJPEG streams
-  - Phone cameras (via IP Webcam apps)
-- **Smart Bounding Boxes**: Smoothed tracking with fade animations
-- **Performance Optimized**: 
-  - Adaptive frame skipping (2-4 FPS based on device)
-  - Background processing
-  - Automatic quality adjustment
-- **Real-time Alerts**: Instant notifications for PPE violations
-
-### 🎨 Premium UI/UX
-- **Modern Design**: Dark theme with hazard yellow accents
-- **Smooth Animations**: Framer Motion powered transitions
-- **Responsive**: Mobile-first, works on all devices
-- **Accessibility**: WCAG 2.1 AA compliant
-- **Progressive Web App**: Installable, works offline
-
-### ⚡ Performance
-- **Lighthouse Score**: 90+
-- **Service Worker**: Smart caching for offline support
-- **Code Splitting**: Optimized bundle sizes
-- **Image Optimization**: AVIF/WebP with fallbacks
-- **Lazy Loading**: Components loaded on demand
-
-## 🚀 Quick Start
-
-### Prerequisites
-- Node.js 18+ and npm
-- Python 3.11+
-- Supabase account (free tier works)
-
-### Frontend Setup
+### Frontend
 
 ```bash
 cd frontend
-
-# Install dependencies
-npm install
-
-# Create .env.local
-cat > .env.local << EOL
+npm ci
+cat > .env.local <<'EOF'
 NEXT_PUBLIC_API_URL=http://localhost:8000
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-EOL
-
-# Run development server
-npm run dev
+EOF
+npm run dev        # http://localhost:3000
 ```
 
-Visit [http://localhost:3000](http://localhost:3000)
-
-### Backend Setup
-
-```bash
-cd backend
-
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Create .env
-cat > .env << EOL
-SUPABASE_URL=your_supabase_url
-SUPABASE_SERVICE_KEY=your_supabase_service_key
-FRONTEND_URL=http://localhost:3000
-EOL
-
-# Run server
-uvicorn main:app --reload --port 8000
-```
-
-API docs available at [http://localhost:8000/docs](http://localhost:8000/docs)
-
-### Database Setup
-
-1. Create Supabase project at [supabase.com](https://supabase.com)
-2. Run SQL migrations from `setup-database.sql`
-3. Configure RLS policies (see `SECURITY_CHECK.md`)
-
-## 📖 Documentation
-
-### User Guides
-- [📱 Household Scanner Guide](docs/household-scanner.md)
-- [🏭 Workplace Safety Guide](docs/workplace-safety.md)
-- [📹 IP Camera Setup](IP_CAMERA_SETUP_GUIDE.md)
-- [🎯 PPE Detection Guide](docs/ppe-detection.md)
-
-### Developer Guides
-- [🏗️ Architecture Overview](docs/architecture.md)
-- [⚡ Performance Guide](PERFORMANCE_OPTIMIZATION_GUIDE.md)
-- [🚀 Deployment Guide](DEPLOY_README.md)
-- [🔒 Security Guide](SECURITY_CHECK.md)
-- [🧪 Testing Guide](TESTING_GUIDE.md)
-
-### API Documentation
-- FastAPI Docs: `http://localhost:8000/docs`
-- OpenAPI Schema: `http://localhost:8000/openapi.json`
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Frontend (Next.js)                    │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐              │
-│  │   Home   │  │   Scan   │  │  Admin   │              │
-│  └──────────┘  └──────────┘  └──────────┘              │
-│         │              │              │                  │
-│    ┌────┴──────────────┴──────────────┴────┐           │
-│    │         ONNX Runtime (Browser)         │           │
-│    │      GHS Detection | OCR (Tesseract)   │           │
-│    └────────────────────────────────────────┘           │
-└──────────────────┬──────────────────────────────────────┘
-                   │ REST API / WebSocket
-┌──────────────────┴──────────────────────────────────────┐
-│                  Backend (FastAPI)                       │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐        │
-│  │  PubChem   │  │  PPE AI    │  │   Zones    │        │
-│  │   Proxy    │  │  Detection │  │  Management│        │
-│  └────────────┘  └────────────┘  └────────────┘        │
-└──────────────────┬──────────────────────────────────────┘
-                   │
-┌──────────────────┴──────────────────────────────────────┐
-│              Supabase (Database + Auth)                  │
-│  ┌──────────┐  ┌──────────┐  ┌──────────┐              │
-│  │PostgreSQL│  │   Auth    │  │ Real-time│              │
-│  │    +     │  │  (JWT)    │  │   Subs   │              │
-│  │   RLS    │  └──────────┘  └──────────┘              │
-│  └──────────┘                                            │
-└─────────────────────────────────────────────────────────┘
-```
-
-## 🎯 Key Technologies
-
-### Frontend
-- **Next.js 16.3**: React framework with App Router
-- **TypeScript**: Type-safe development
-- **Tailwind CSS 4**: Utility-first styling
-- **Framer Motion**: Smooth animations
-- **ONNX Runtime Web**: Browser-based AI inference
-- **Tesseract.js**: OCR for text extraction
-- **Supabase Client**: Database and auth
+Scripts: `npm run dev`, `npm run build` (needs the three variables above), `npm run start`, `npm run lint`. TypeScript: `npx tsc --noEmit`.
 
 ### Backend
-- **FastAPI**: Modern Python web framework
-- **ONNX Runtime**: AI model inference
-- **OpenCV**: Image processing
-- **WebSockets**: Real-time communication
-- **Supabase**: Database client
-- **httpx**: Async HTTP client
-
-### Infrastructure
-- **Supabase**: PostgreSQL + Auth + Real-time
-- **Railway**: Backend deployment
-- **Vercel**: Frontend deployment (alternative)
-- **CDN**: Static asset delivery
-
-## 🚀 Deployment
-
-### Railway (Recommended)
-
-1. **Backend Deployment**
-   ```bash
-   # Push to GitHub
-   git push origin main
-   
-   # Connect to Railway
-   # Dashboard → New Project → Deploy from GitHub
-   ```
-
-2. **Environment Variables**
-   ```
-   SUPABASE_URL=your_url
-   SUPABASE_SERVICE_KEY=your_key
-   FRONTEND_URL=https://your-frontend.vercel.app
-   PORT=8000
-   ```
-
-3. **Frontend Deployment**
-   ```bash
-   # Vercel CLI
-   npm i -g vercel
-   cd frontend
-   vercel --prod
-   ```
-
-See [DEPLOY_README.md](DEPLOY_README.md) for detailed instructions.
-
-## 🧪 Testing
 
 ```bash
-# Frontend tests
-cd frontend
-npm run test
-npm run test:e2e
-
-# Backend tests
 cd backend
-pytest
-pytest --cov
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cat > .env <<'EOF'
+SUPABASE_URL=your_supabase_url
+SUPABASE_SERVICE_KEY=your_service_role_key
+FRONTEND_URL=http://localhost:3000
+EOF
+uvicorn main:app --reload --port 8000     # API docs at /docs
 ```
 
-## 📊 Performance Metrics
+Tests: `python -m pip install pytest && python -m pytest -q` (from `backend/`). They run without Supabase credentials and exercise the real PPE model.
 
-- **Lighthouse Score**: 92/100
-- **First Contentful Paint**: < 1.5s
-- **Time to Interactive**: < 3.5s
-- **Bundle Size**: ~180KB (gzipped)
-- **Detection Speed**: < 100ms (GHS), < 500ms (PPE)
+### Database
 
-## 🔒 Security
+Create a Supabase project and run the SQL in [database/](database/README.md) in the listed order.
 
-- ✅ All sensitive data encrypted at rest
-- ✅ Row Level Security (RLS) enabled
-- ✅ JWT-based authentication
-- ✅ CORS properly configured
-- ✅ No PII in logs
-- ✅ Regular security audits
+## How the pieces talk
 
-See [SECURITY_CHECK.md](SECURITY_CHECK.md) for details.
+| Caller | Endpoint | Auth |
+|---|---|---|
+| `/scan` (anonymous) | `POST /pubchem/lookup`, `POST /scans/household` | public |
+| Signed-in users | `GET /zones/{id}`, `POST /camera/detect-frame`, `GET /camera/station/{id}/latest` | Supabase JWT |
+| Supervisors | `POST /zones`, `GET /zones/org/{id}`, `/admin/analytics/org/{id}`, `/camera/start-monitoring`, `/stop-monitoring`, `/restart-station/{id}`, `/monitoring-status`, `POST /alerts`, `POST /scans/workplace` | Supabase JWT, admin role, own organization only |
+| `<img>` MJPEG stream, PPE WebSocket | `/camera/station/{id}/mjpeg`, `/ppe/stream/{worker}/{zone}` | JWT as `?token=` |
 
-## 🤝 Contributing
+The frontend calls the backend through `src/lib/api.ts`, which attaches the session token. See [docs/security.md](docs/security.md).
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+## Deployment
 
-1. Fork the repository
-2. Create feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit changes (`git commit -m 'Add AmazingFeature'`)
-4. Push to branch (`git push origin feature/AmazingFeature`)
-5. Open Pull Request
+Frontend on Vercel (project root `frontend/`), backend on Railway (`Procfile` / `railway.json`). Set the environment variables above in each service. Details: [docs/deployment/vercel-railway.md](docs/deployment/vercel-railway.md).
 
-## 📝 License
+## Documentation
 
-This project is licensed under the MIT License - see [LICENSE](LICENSE) file.
+- Deployment: [Vercel + Railway](docs/deployment/vercel-railway.md) · [architecture](docs/deployment/architecture.md) · [quick deploy (ID)](docs/deployment/quick-deploy-id.md) · [Railway troubleshooting (ID)](docs/deployment/railway-troubleshooting-id.md)
+- Guides: [IP camera setup](docs/guides/ip-camera-setup.md) · [PPE detection setup](docs/guides/ppe-detection-setup.md) · [HTTPS camera streams (ID)](docs/guides/https-camera-streams-id.md) · [Hazmon](docs/guides/hazmon.md) · [Hazmon artwork](docs/guides/hazmon-artwork.md)
+- Testing: [testing guide](docs/testing/testing.md) · [verification checklist](docs/testing/verification-checklist.md)
+- Troubleshooting: [general](docs/troubleshooting/troubleshooting.md) · [monitoring & alerts (ID)](docs/troubleshooting/monitoring-and-alerts-id.md) · [device camera](docs/troubleshooting/device-camera.md)
+- Security model: [docs/security.md](docs/security.md)
 
-## 🙏 Acknowledgments
-
-- [GHS Classification](https://www.osha.gov/hazcom) - OSHA Hazard Communication
-- [PubChem](https://pubchem.ncbi.nlm.nih.gov/) - Chemical database
-- [ONNX](https://onnx.ai/) - AI model format
-- [Supabase](https://supabase.com/) - Backend infrastructure
-
-## 📞 Support
-
-- 📧 Email: support@chemsafe.app
-- 💬 Discord: [Join our community](https://discord.gg/chemsafe)
-- 🐛 Issues: [GitHub Issues](https://github.com/yourusername/chemsafe/issues)
-- 📚 Docs: [docs.chemsafe.app](https://docs.chemsafe.app)
-
-## 🗺️ Roadmap
-
-- [ ] Mobile apps (iOS/Android)
-- [ ] Advanced AI models (custom PPE detection)
-- [ ] Multi-language support
-- [ ] Export compliance reports (PDF)
-- [ ] Integration with safety management systems
-- [ ] Blockchain-based audit trails
-- [ ] Voice commands for hands-free operation
-- [ ] AR overlay for smart glasses
-
----
-
-<div align="center">
-
-**Built with ❤️ for workplace safety**
-
-[⬆ Back to Top](#chemsafe---ai-powered-chemical-safety-platform)
-
-</div>
+Documents marked (ID) are in Indonesian.

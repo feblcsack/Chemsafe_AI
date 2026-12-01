@@ -68,12 +68,12 @@ export default function AdminPPEStatusCard({ workerId, workerName, zoneName }: P
     .filter((c) => c.startsWith("no_"));
 
   return (
-    <Card>
+    <Card className="glass border-transparent">
       <CardContent className="pt-5">
         <div className="flex items-center justify-between mb-2">
           <div>
             <p className="font-display font-bold text-sm">{workerName || `Worker ${workerId.slice(0, 8)}`}</p>
-            {zoneName && <p className="text-xs text-steel">{zoneName}</p>}
+            {zoneName && <p className="text-xs text-muted">{zoneName}</p>}
           </div>
           {!latest ? (
             <Badge variant="muted">
@@ -91,13 +91,13 @@ export default function AdminPPEStatusCard({ workerId, workerName, zoneName }: P
         </div>
 
         {violations.length > 0 && (
-          <p className="text-xs text-corrosive mt-2">
+          <p className="text-xs text-danger mt-2">
             Missing: {violations.map((v) => v.replace("no_", "")).join(", ")}
           </p>
         )}
 
         {latest && (
-          <p className="text-[11px] text-steel mt-2">
+          <p className="text-[11px] text-muted mt-2">
             Last update: {new Date(latest.detected_at).toLocaleTimeString()}
           </p>
         )}

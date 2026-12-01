@@ -21,6 +21,7 @@ import os
 router = APIRouter()
 
 _MODEL_XML = os.path.join(os.path.dirname(__file__), "..", "openvino_assets", "best.xml")
+_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 _compiled_model = None
 _input_layer = None
 _output_layer = None
@@ -92,8 +93,13 @@ def _nms(boxes, scores, iou_threshold=0.45):
 async def detect_ghs_openvino(file: UploadFile = File(...), confidence: float = 0.25):
     _lazy_load_model()
 
-    img_bytes = await file.read()
-    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    img_bytes = await file.read(_MAX_UPLOAD_BYTES + 1)
+    if len(img_bytes) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Image too large")
+    try:
+        img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    except Exception:
+        raise HTTPException(400, "Unreadable image")
     letterboxed, scale, pad_x, pad_y = _letterbox(img)
 
     arr = np.asarray(letterboxed).astype(np.float32) / 255.0

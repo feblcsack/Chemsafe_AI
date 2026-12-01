@@ -1,16 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
+import { sileo } from "sileo";
+import { CheckCircle2, ScanLine, ClipboardCheck, Flag } from "lucide-react";
 import GHSScanner from "@/components/GHSScanner";
+import PageHeader from "@/components/PageHeader";
 import type { Detection } from "@/lib/onnx/inference";
-import { resolveCurrentUserContext } from "../../../../lib/supabase/userContext";
-import { Card, CardContent } from "@/components/ui/card";
+import { apiJson } from "@/lib/api";
+import { GHS_CLASSES } from "@/lib/ghs";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, ArrowLeft, ScanLine, ClipboardCheck, Flag } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 const SUGGESTED_PPE: Record<string, string[]> = {
   GHS_Symbol_CORROSION: ["gloves", "goggles"],
@@ -20,33 +24,46 @@ const SUGGESTED_PPE: Record<string, string[]> = {
   GHS_Symbol_GAS_CYLINDER: ["goggles"],
 };
 
+/** Labels for PPE keys. The PPE camera model can check the first five. */
+const PPE_LABELS: Record<string, string> = {
+  helmet: "Helmet",
+  safety_goggles: "Safety goggles",
+  gloves: "Gloves",
+  safety_boots: "Safety boots",
+  high_vis_vest: "High-vis vest",
+  goggles: "Goggles",
+  respirator: "Respirator",
+  face_shield: "Face shield",
+  mask: "Mask",
+  "fire-resistant suit": "Fire-resistant suit",
+};
+const CAMERA_CHECKED = new Set(["helmet", "safety_goggles", "goggles", "gloves", "safety_boots"]);
+
 const STEPS = [
   { key: "scan", label: "Scan", icon: ScanLine },
   { key: "confirm", label: "Confirm", icon: ClipboardCheck },
   { key: "done", label: "Done", icon: Flag },
 ] as const;
 
+const hazardTitle = (cls: string) =>
+  GHS_CLASSES.find((g) => `GHS_Symbol_${g.classSuffix}` === cls)?.title ?? cls.replace("GHS_Symbol_", "");
+
 export default function NewZonePage() {
   const [step, setStep] = useState<"scan" | "confirm" | "done">("scan");
   const [zoneName, setZoneName] = useState("");
   const [detections, setDetections] = useState<Detection[]>([]);
   const [ppe, setPpe] = useState<string[]>([]);
+  const [extraPpe, setExtraPpe] = useState("");
   const [createdZoneId, setCreatedZoneId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [ocrText, setOcrText] = useState("");
-  const router = useRouter();
 
-  function handleScanResult(dets: Detection[], text: string, confidence: number) {
+  function handleScanResult(dets: Detection[]) {
     setDetections(dets);
-    setOcrText(text);
 
-    // Enhanced PPE recommendations
     const suggested = new Set<string>();
     dets.forEach((d) => {
-      const recommendations = SUGGESTED_PPE[d.class] || [];
-      recommendations.forEach((p) => suggested.add(p));
+      (SUGGESTED_PPE[d.class] || []).forEach((p) => suggested.add(p));
 
-      // Additional smart recommendations based on GHS classes
       if (d.class === "GHS_Symbol_EXPLODING_BOMB" || d.class === "GHS_Symbol_FLAME") {
         suggested.add("safety_boots");
         suggested.add("helmet");
@@ -59,7 +76,7 @@ export default function NewZonePage() {
       }
     });
 
-    // Always recommend basic PPE for chemical environments
+    // Basic PPE for any chemical environment
     if (dets.length > 0) {
       suggested.add("safety_goggles");
       suggested.add("gloves");
@@ -69,183 +86,168 @@ export default function NewZonePage() {
     setStep("confirm");
   }
 
+  function togglePpe(key: string) {
+    setPpe((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
+  }
+
   async function handleConfirm() {
+    const extras = extraPpe.split(",").map((x) => x.trim()).filter(Boolean);
+    const required_ppe = Array.from(new Set([...ppe, ...extras]));
+
     setIsLoading(true);
     try {
-      const context = await resolveCurrentUserContext();
-
-      if (!context.user) {
-        router.push("/login");
-        return;
-      }
-
-      if (!context.orgId) {
-        alert("Gagal mengambil data organisasi. Coba muat ulang.");
-        return;
-      }
-
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/zones`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          org_id: context.orgId,
-          name: zoneName,
-          hazard_types: detections.map((d) => d.class),
-          required_ppe: ppe,
-          created_by: context.user.id,
-        }),
-      });
-
-      if (!res.ok) {
-        const errorBody = await res.json().catch(() => null);
-        throw new Error(errorBody?.detail || errorBody?.message || `API Error: ${res.statusText}`);
-      }
-
-      const data = await res.json();
+      // org_id and created_by are taken from the verified session on the server.
+      const data = await sileo.promise(
+        apiJson<{ zone: { id: string } }>(
+          "/zones",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: zoneName.trim(),
+              hazard_types: detections.map((d) => d.class),
+              required_ppe,
+            }),
+          },
+          "The zone could not be saved."
+        ),
+        {
+          loading: { title: "Saving zone…" },
+          success: { title: "Zone created", description: "Print the QR code for workers to check in." },
+          error: (e) => ({ title: "Zone not saved", description: (e as Error).message }),
+        }
+      );
       setCreatedZoneId(data.zone.id);
       setStep("done");
     } catch (error) {
       console.error("Error creating zone:", error);
-      alert("Terjadi kesalahan saat menyimpan zone.");
     } finally {
       setIsLoading(false);
     }
   }
 
   const currentIndex = STEPS.findIndex((s) => s.key === step);
+  const ppeOptions = Array.from(new Set([...Object.keys(PPE_LABELS), ...ppe]));
 
   return (
-    <main className="min-h-screen bg-ink text-paper">
-      <div className="border-b border-white/10 px-6 py-4">
-        <div className="max-w-md mx-auto flex items-center justify-between">
-          <Link
-            href="/admin/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs text-steel hover:text-paper transition-colors"
-          >
-            <ArrowLeft size={13} /> Dashboard
-          </Link>
-          <span className="text-xs text-steel">New zone assessment</span>
-        </div>
-      </div>
+    <main className="mx-auto max-w-2xl px-3 pb-10 pt-4 sm:px-4 md:px-2">
+      <PageHeader
+        title="New zone"
+        description="Scan a representative chemical label, confirm the PPE the zone requires, and print its check-in QR code."
+        back={{ href: "/admin/dashboard", label: "Dashboard" }}
+      />
 
-      <div className="max-w-md mx-auto px-6 py-8">
-        {/* Step indicator — always visible so the admin knows exactly where they are */}
-        <div className="flex items-center mb-8">
-          {STEPS.map((s, i) => {
-            const Icon = s.icon;
-            const isActive = i === currentIndex;
-            const isDone = i < currentIndex;
-            return (
-              <div key={s.key} className="flex items-center flex-1 last:flex-none">
-                <div className="flex flex-col items-center gap-1.5">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors ${
-                      isDone
-                        ? "bg-safe/20 border-safe text-safe"
-                        : isActive
-                        ? "bg-hazard/15 border-hazard text-hazard"
-                        : "bg-white/5 border-white/15 text-steel"
-                    }`}
-                  >
-                    {isDone ? <CheckCircle2 size={15} /> : <Icon size={14} />}
-                  </div>
-                  <span className={`text-[10px] font-medium ${isActive ? "text-paper" : "text-steel"}`}>
-                    {s.label}
-                  </span>
-                </div>
-                {i < STEPS.length - 1 && (
-                  <div className={`h-px flex-1 mx-2 mb-4 ${isDone ? "bg-safe/40" : "bg-white/10"}`} />
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {step === "scan" && (
-          <div>
-            <h1 className="font-display text-lg font-bold mb-1">Assess the zone</h1>
-            <p className="text-steel text-xs mb-5">
-              Name the zone, then scan a representative chemical label to detect hazards.
-            </p>
-            <Input
-              placeholder="Zone name (e.g. Chemical Storage Warehouse)"
-              value={zoneName}
-              onChange={(e) => setZoneName(e.target.value)}
-              className="mb-4"
-              required
-            />
-            <GHSScanner onResult={(dets, text, conf) => handleScanResult(dets, text, conf)} />
-          </div>
-        )}
-
-        {step === "confirm" && (
-          <div className="space-y-4">
-            <div>
-              <h1 className="font-display text-lg font-bold mb-1">Confirm requirements</h1>
-              <p className="text-steel text-xs">
-                Review the detected hazards and adjust PPE requirements before saving.
-              </p>
-            </div>
-
-            <Card className="bg-white/[0.02] border-white/10">
-              <CardContent className="pt-4 pb-4">
-                <p className="font-display font-semibold text-xs uppercase tracking-wide text-steel mb-2">
-                  Detected hazards
-                </p>
-                <ul className="text-sm space-y-1">
-                  {detections.map((d, i) => (
-                    <li key={i} className="flex items-center gap-2">
-                      <span className="w-1 h-1 rounded-full bg-hazard" />
-                      {d.class.replace("GHS_Symbol_", "")}
-                    </li>
-                  ))}
-                  {detections.length === 0 && (
-                    <li className="text-steel text-xs">No pictograms detected on this scan.</li>
+      <ol className="mb-8 flex items-center" aria-label="Progress">
+        {STEPS.map((s, i) => {
+          const Icon = s.icon;
+          const isActive = i === currentIndex;
+          const isDone = i < currentIndex;
+          return (
+            <li key={s.key} className="flex flex-1 items-center last:flex-none" aria-current={isActive ? "step" : undefined}>
+              <div className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    "flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] border",
+                    isDone ? "border-ok/50 text-ok" : isActive ? "border-hazard text-hazard" : "border-line-strong text-muted"
                   )}
-                </ul>
-              </CardContent>
-            </Card>
+                >
+                  {isDone ? <CheckCircle2 size={16} aria-hidden /> : <Icon size={15} aria-hidden />}
+                </span>
+                <span className={cn("text-sm font-medium", isActive ? "text-fg" : "text-muted")}>
+                  {s.label}
+                  {isDone && <span className="sr-only"> (done)</span>}
+                </span>
+              </div>
+              {i < STEPS.length - 1 && <span aria-hidden className={cn("mx-3 h-px flex-1", isDone ? "bg-ok/40" : "bg-line")} />}
+            </li>
+          );
+        })}
+      </ol>
 
-            <div>
-              <p className="font-display font-semibold text-xs uppercase tracking-wide text-steel mb-2">
-                Required PPE (edit if needed)
-              </p>
-              <Input
-                value={ppe.join(", ")}
-                onChange={(e) => setPpe(e.target.value.split(",").map((s) => s.trim()))}
-              />
-            </div>
+      {step === "scan" && (
+        <section className="space-y-5">
+          <Field label="Zone name" htmlFor="zone-name" hint="For example: Chemical storage, Warehouse B">
+            <Input id="zone-name" value={zoneName} onChange={(e) => setZoneName(e.target.value)} aria-describedby="zone-name-hint" required />
+          </Field>
+          <GHSScanner onResult={(dets) => handleScanResult(dets)} />
+        </section>
+      )}
 
-            <Button
-              onClick={handleConfirm}
-              className="w-full"
-              disabled={isLoading || !zoneName.trim()}
-            >
-              {isLoading ? "Saving…" : "Save zone and generate QR"}
-            </Button>
-            {!zoneName.trim() && (
-              <p className="text-[11px] text-steel text-center">Go back and name the zone to continue.</p>
+      {step === "confirm" && (
+        <section className="space-y-6">
+          <div className="glass rounded-[24px] p-4">
+            <h2 className="mb-2 text-sm font-semibold">Detected hazards</h2>
+            {detections.length === 0 ? (
+              <p className="text-sm text-muted">No pictograms were detected on this scan.</p>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {Array.from(new Set(detections.map((d) => d.class))).map((cls) => (
+                  <li key={cls} className="inline-flex items-center gap-1.5 rounded-md border border-danger/40 px-2 py-1 text-sm text-fg">
+                    {/* <span aria-hidden className="ghs-diamond text-danger" /> */}
+                    {hazardTitle(cls)}
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
-        )}
 
-        {step === "done" && createdZoneId && (
-          <div className="text-center space-y-4">
-            <div className="inline-flex items-center gap-2 text-safe font-display font-semibold text-sm">
-              <CheckCircle2 size={18} /> Zone created successfully
-            </div>
-            <div className="bg-white p-4 inline-block rounded">
-              <QRCodeSVG value={createdZoneId} size={200} />
-            </div>
-            <p className="text-sm text-steel max-w-xs mx-auto">
-              Print or display this QR code at the work zone. Workers scan it to check in.
+          <fieldset>
+            <legend className="mb-1 text-sm font-semibold">Required PPE</legend>
+            <p className="mb-3 text-sm text-muted">
+              Suggestions are pre-selected from the hazards found. Items marked “camera” are checked by PPE monitoring.
             </p>
-            <Button variant="link" onClick={() => router.push("/admin/dashboard")}>
-              Back to dashboard
+            <div className="grid gap-2 sm:grid-cols-2">
+              {ppeOptions.map((key) => (
+                <label
+                  key={key}
+                  className={cn(
+                    "flex min-h-11 cursor-pointer items-center gap-3 rounded-[var(--radius-control)] border px-3 transition-colors",
+                    ppe.includes(key) ? "border-hazard/60 bg-hazard/5" : "border-line-strong hover:bg-raised"
+                  )}
+                >
+                  <input type="checkbox" checked={ppe.includes(key)} onChange={() => togglePpe(key)} className="h-4 w-4" />
+                  <span className="text-sm">{PPE_LABELS[key] ?? key}</span>
+                  {CAMERA_CHECKED.has(key) && <span className="ml-auto text-xs text-muted">camera</span>}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <Field label="Other PPE" htmlFor="extra-ppe" hint="Optional. Separate items with commas.">
+            <Input id="extra-ppe" value={extraPpe} onChange={(e) => setExtraPpe(e.target.value)} aria-describedby="extra-ppe-hint" />
+          </Field>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+            <Button variant="ghost" onClick={() => setStep("scan")}>Scan again</Button>
+            <Button onClick={handleConfirm} disabled={isLoading || !zoneName.trim()}>
+              {isLoading ? "Saving…" : "Save zone and create QR code"}
             </Button>
           </div>
-        )}
-      </div>
+          {!zoneName.trim() && (
+            <p role="alert" className="text-sm text-warn">
+              The zone needs a name. Go back to the scan step to add one.
+            </p>
+          )}
+        </section>
+      )}
+
+      {step === "done" && createdZoneId && (
+        <section className="flex flex-col items-center gap-5 glass rounded-[24px] p-8 text-center">
+          <p className="inline-flex items-center gap-2 font-semibold text-ok">
+            <CheckCircle2 size={18} aria-hidden /> {zoneName.trim()} is ready
+          </p>
+          <div className="rounded-[var(--radius-control)] bg-white p-4">
+            <QRCodeSVG value={createdZoneId} size={200} title={`Check-in QR code for ${zoneName.trim()}`} />
+          </div>
+          <p className="max-w-xs text-sm text-muted">Print or display this code at the zone entrance. Workers scan it to check in.</p>
+          <p className="font-mono text-xs text-muted">{createdZoneId}</p>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => window.print()}>Print</Button>
+            <Button asChild>
+              <Link href="/admin/dashboard">Back to dashboard</Link>
+            </Button>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

@@ -1,56 +1,60 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+import asyncio
 import logging
-import os
-from supabase import create_client, Client
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import AuthedUser, require_admin
+from db import require_db, supabase
 
 logger = logging.getLogger("scans")
 
 router = APIRouter()
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
-# Lazy/guarded client creation — importing this module must never crash the
-# app at startup just because env vars aren't configured yet (e.g. first
-# deploy before Railway env vars are set). Endpoints that need it will get
-# a clear runtime error instead of the whole process failing to boot.
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-    if SUPABASE_URL and SUPABASE_SERVICE_KEY
-    else None
-)
-
 
 class HouseholdScanLog(BaseModel):
-    hazard_detected: list[str]
-    ocr_text: str | None = None
+    hazard_detected: list[str] = Field(max_length=20)
+    ocr_text: str | None = Field(default=None, max_length=5000)
     pubchem_data: dict | None = None
-    session_id: str | None = None  # anonymous, no auth required
+    session_id: str | None = Field(default=None, max_length=100)  # anonymous, no auth required
 
 
 class WorkplaceScanLog(BaseModel):
     zone_id: str
-    scanned_by: str  # admin user id
     hazard_detected: list[str]
     pubchem_data: dict | None = None
+    # Accepted for compatibility, ignored: the scanner is the verified admin.
+    scanned_by: str | None = None
 
 
 @router.post("/household")
-def log_household_scan(scan: HouseholdScanLog):
-    # This is a fire-and-forget analytics log called from the anonymous
-    # household scan flow — the frontend doesn't wait on it or handle its
-    # errors, so a missing DB config should degrade silently, not surface
-    # as a failed request the user sees.
+async def log_household_scan(scan: HouseholdScanLog):
+    # Fire-and-forget analytics log from the anonymous household scan flow.
+    # The frontend doesn't wait on it, so a missing DB config or a failed
+    # write degrades silently instead of surfacing as an error.
     if supabase is None:
         logger.warning("household scan not logged: Supabase not configured")
         return {}
-    result = supabase.table("household_scans").insert(scan.model_dump()).execute()
+    try:
+        result = await asyncio.to_thread(
+            lambda: supabase.table("household_scans").insert(scan.model_dump()).execute()
+        )
+    except Exception as e:
+        logger.error("household scan insert failed: %s", e)
+        return {}
     return result.data[0] if result.data else {}
 
 
 @router.post("/workplace")
-def log_workplace_scan(scan: WorkplaceScanLog):
-    if supabase is None:
-        raise HTTPException(503, "Backend is not configured (missing SUPABASE_URL/SUPABASE_SERVICE_KEY)")
-    result = supabase.table("workplace_scans").insert(scan.model_dump()).execute()
+async def log_workplace_scan(scan: WorkplaceScanLog, admin: AuthedUser = Depends(require_admin)):
+    db = require_db()
+    zone = await asyncio.to_thread(
+        lambda: db.table("zones").select("org_id").eq("id", scan.zone_id).limit(1).execute()
+    )
+    if not zone.data or zone.data[0].get("org_id") != admin.org_id:
+        raise HTTPException(403, "Not allowed for this zone")
+
+    row = scan.model_dump(exclude={"scanned_by"})
+    row["scanned_by"] = admin.id
+    result = await asyncio.to_thread(lambda: db.table("workplace_scans").insert(row).execute())
     return result.data[0] if result.data else {}

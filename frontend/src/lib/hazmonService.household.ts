@@ -48,6 +48,8 @@ export class HouseholdHazmonService {
     
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(hazdex));
+      // Lets useHouseholdHazdex() re-render open views in this tab.
+      window.dispatchEvent(new Event('chemsafe:hazdex-changed'));
     } catch (error) {
       console.error('Failed to save Hazdex:', error);
     }

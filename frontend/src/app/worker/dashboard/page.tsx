@@ -1,14 +1,30 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Html5Qrcode } from "html5-qrcode";
+import { sileo } from "sileo";
+import {
+  AlertOctagon,
+  AlertTriangle,
+  BookMarked,
+  Camera,
+  CheckCircle2,
+  Info,
+  LogOut,
+  QrCode,
+  ScanLine,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { hazmonService } from "@/lib/hazmonService";
+import { hazmonArt } from "@/lib/hazmonArt";
+import { HAZMON_DATABASE, type HazmonCard } from "@/types/hazmon";
+import { apiJson } from "@/lib/api";
+import { GHS_CLASSES } from "@/lib/ghs";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { QrCode, MapPin, Shield, ArrowLeft, CheckCircle2, AlertTriangle, Users, Camera } from "lucide-react";
-import QuickActionButtons, { workerQuickActions } from "@/components/QuickActionButtons";
+import { cn } from "@/lib/utils";
 
 interface Zone {
   id: string;
@@ -18,243 +34,240 @@ interface Zone {
   additional_requirements?: string;
 }
 
-interface Alert {
+type AlertType = "warning" | "danger" | "info";
+
+interface WorkerAlert {
   id: string;
   message: string;
-  type: "warning" | "danger" | "info";
+  type: AlertType;
   timestamp: string;
 }
+
+const ALERT_STYLE: Record<AlertType, { label: string; icon: typeof Info; tone: string }> = {
+  danger: { label: "Danger", icon: AlertOctagon, tone: "border-transparent bg-hazard text-on-hazard [&_.alert-body]:text-on-hazard [&_.alert-meta]:text-on-hazard/80" },
+  warning: { label: "Warning", icon: AlertTriangle, tone: "border-hazard/40 bg-hazard/10 text-hazard" },
+  info: { label: "Notice", icon: Info, tone: "border-line bg-surface/80 text-muted" },
+};
+
+/** Alerts from the last 12 hours stay on screen across reloads. */
+const ALERT_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+const hazardTitle = (cls: string) =>
+  GHS_CLASSES.find((g) => `GHS_Symbol_${g.classSuffix}` === cls)?.title ?? cls.replace("GHS_Symbol_", "");
+
+interface AlertRow {
+  id: string;
+  message: string;
+  alert_type: string | null;
+  created_at: string;
+}
+
+const toAlert = (row: AlertRow): WorkerAlert => ({
+  id: row.id,
+  message: row.message,
+  type: (row.alert_type as AlertType) ?? "warning",
+  timestamp: row.created_at,
+});
 
 export default function WorkerDashboard() {
   const [zone, setZone] = useState<Zone | null>(null);
   const [workerId, setWorkerId] = useState<string | null>(null);
   const [workerName, setWorkerName] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
-  const [checkedIn, setCheckedIn] = useState(false);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [alerts, setAlerts] = useState<WorkerAlert[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [logged, setLogged] = useState<HazmonCard[] | null>(null);
   const qrContainerRef = useRef<HTMLDivElement>(null);
   const qrRef = useRef<Html5Qrcode | null>(null);
   const qrStoppingRef = useRef(false);
 
+  // ── Initial load ──────────────────────────────────────────────────────────
   useEffect(() => {
+    async function loadWorkerData() {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        setLoading(false);
+        return;
+      }
+      setWorkerId(user.id);
+
+      // Independent reads, in parallel.
+      const [{ data: profile }, { data: assignment }, { data: recent }] = await Promise.all([
+        supabase.from("profiles").select("name").eq("id", user.id).single(),
+        supabase.from("worker_zone_map").select("zone_id").eq("worker_id", user.id).maybeSingle(),
+        supabase
+          .from("worker_alerts")
+          .select("id, message, alert_type, created_at")
+          .eq("worker_id", user.id)
+          .is("acknowledged_at", null)
+          .gte("created_at", new Date(Date.now() - ALERT_WINDOW_MS).toISOString())
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ]);
+
+      setWorkerName(profile?.name || "there");
+      hazmonService
+        .getUserHazdex(user.id)
+        .then(setLogged)
+        .catch(() => setLogged([]));
+      setAlerts((recent || []).map(toAlert));
+
+      if (assignment?.zone_id) {
+        try {
+          setZone(await apiJson<Zone>(`/zones/${assignment.zone_id}`));
+        } catch {
+          /* zone removed or service unreachable: show check-in instead */
+        }
+      }
+      setLoading(false);
+    }
     loadWorkerData();
   }, []);
 
+  // ── Realtime alerts for this worker ───────────────────────────────────────
   useEffect(() => {
     if (!workerId) return;
-
     const supabase = createClient();
     const topic = `worker-alerts-${workerId}`;
 
-    // Guard: Remove stale channel with same topic from previous mount/Fast Refresh
-    // This prevents "cannot add postgres_changes callbacks after subscribe()" error
-    const staleChannels = supabase.getChannels().filter((ch) => ch.topic === `realtime:${topic}`);
-    staleChannels.forEach((ch) => {
-      console.log('Removing stale channel:', ch.topic);
-      supabase.removeChannel(ch);
-    });
+    // Remove a stale channel with the same topic (Fast Refresh / remount),
+    // otherwise adding callbacks after subscribe() throws.
+    supabase
+      .getChannels()
+      .filter((ch) => ch.topic === `realtime:${topic}`)
+      .forEach((ch) => supabase.removeChannel(ch));
 
-    console.log('Setting up alert subscription for worker:', workerId);
-    
-    // Create fresh channel
     const channel = supabase.channel(topic);
-
-    // Add event listener BEFORE subscribe
     channel.on(
       "postgres_changes",
-      {
-        event: "INSERT",
-        schema: "public",
-        table: "worker_alerts",
-        filter: `worker_id=eq.${workerId}`,
-      },
+      { event: "INSERT", schema: "public", table: "worker_alerts", filter: `worker_id=eq.${workerId}` },
       (payload) => {
-        console.log('🚨 ALERT RECEIVED:', payload);
-        const newAlert = payload.new as any;
-        console.log('Alert details:', {
-          id: newAlert.id,
-          message: newAlert.message,
-          type: newAlert.alert_type,
-          timestamp: newAlert.created_at
-        });
-        
-        // Map database column names to interface
-        const formattedAlert: Alert = {
-          id: newAlert.id,
-          message: newAlert.message,
-          type: newAlert.alert_type as "warning" | "danger" | "info",
-          timestamp: newAlert.created_at
-        };
-        
-        console.log('Adding alert to state:', formattedAlert);
-        setAlerts((prev) => {
-          const updated = [formattedAlert, ...prev.slice(0, 4)];
-          console.log('New alerts array:', updated);
-          return updated;
+        const alert = toAlert(payload.new as AlertRow);
+        setAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id).slice(0, 4)]);
+        // The persistent alert list above is the record; the toast just
+        // draws attention when the page is already open.
+        const notify = alert.type === "danger" ? sileo.error : alert.type === "info" ? sileo.info : sileo.warning;
+        notify({
+          title: `Supervisor ${ALERT_STYLE[alert.type].label.toLowerCase()}`,
+          description: alert.message,
+          duration: 10000,
+          button: {
+            title: "Got it",
+            onClick: () => {
+              setAlerts((prev) => prev.filter((a) => a.id !== alert.id));
+              void supabase.from("worker_alerts").update({ acknowledged_at: new Date().toISOString() }).eq("id", alert.id);
+            },
+          },
         });
       }
     );
-
-    // Subscribe after adding listeners
-    channel.subscribe((status) => {
-      console.log("Alert subscription status:", status);
-    });
-
-    // Cleanup function
+    channel.subscribe();
     return () => {
-      console.log('Cleaning up alert subscription');
       supabase.removeChannel(channel);
     };
   }, [workerId]);
 
-  async function loadWorkerData() {
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    
-    setWorkerId(user.id);
-
-    // Get worker profile
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("name")
-      .eq("id", user.id)
-      .single();
-    
-    setWorkerName(profile?.name || "Worker");
-
-    // Check if worker is already assigned to a zone
-    const { data: assignment } = await supabase
-      .from("worker_zone_map")
-      .select("zone_id")
-      .eq("worker_id", user.id)
-      .maybeSingle();
-
-    if (assignment?.zone_id) {
-      const zoneRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/zones/${assignment.zone_id}`);
-      if (zoneRes.ok) {
-        const zoneData = await zoneRes.json();
-        setZone(zoneData);
-        setCheckedIn(true);
-      }
-    }
-  }
-
-  async function joinZoneById(zoneId: string) {
+  // ── Zone check-in / out ───────────────────────────────────────────────────
+  const joinZoneById = useCallback(async (zoneId: string) => {
     setCheckingIn(true);
-    try {
+    const work = async () => {
       const supabase = createClient();
       const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) {
-        throw new Error("User authentication failed");
-      }
+      if (userError || !user) throw new Error("Your session has expired. Sign in again.");
 
-      console.log("Starting check-in process for zone:", zoneId);
+      // Clean slate: one active check-in per worker.
+      await supabase.from("worker_zone_map").delete().eq("worker_id", user.id);
+      await new Promise((r) => setTimeout(r, 100));
 
-      // Step 1: Delete any existing check-ins for this worker (clean slate)
-      console.log("Removing old check-ins...");
-      await supabase
+      const { error: insertError } = await supabase
         .from("worker_zone_map")
-        .delete()
-        .eq("worker_id", user.id);
-
-      // Step 2: Wait a bit to ensure delete completes
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      // Step 3: Insert new check-in (simple insert, no upsert)
-      console.log("Creating new check-in...");
-      const { data: newCheckIn, error: insertError } = await supabase
-        .from("worker_zone_map")
-        .insert({ 
-          worker_id: user.id, 
-          zone_id: zoneId,
-          checked_in_at: new Date().toISOString()
-        })
+        .insert({ worker_id: user.id, zone_id: zoneId, checked_in_at: new Date().toISOString() })
         .select()
         .single();
+      if (insertError) throw new Error("That QR code isn't a valid zone, or check-in was refused.");
 
-      if (insertError) {
-        console.error("Insert failed:", insertError);
-        throw new Error(`Could not check in: ${insertError.message}`);
-      }
-
-      console.log("Check-in created successfully:", newCheckIn);
-
-      // Step 4: Fetch zone details
-      console.log("Loading zone information...");
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/zones/${zoneId}`);
-      if (!res.ok) {
-        throw new Error(`Failed to load zone information`);
-      }
-
-      const zoneData = await res.json();
-      console.log("Zone loaded:", zoneData.name);
-      
+      return apiJson<Zone>(`/zones/${zoneId}`, {}, "Zone details could not be loaded.");
+    };
+    try {
+      const zoneData = await sileo.promise(work(), {
+        loading: { title: "Checking you in" },
+        success: (z) => ({
+          title: `Checked in to ${z.name}`,
+          description: z.required_ppe.length ? `Wear: ${z.required_ppe.join(", ")}.` : "No PPE is set for this zone.",
+        }),
+        error: (err) => ({
+          title: "Check-in failed",
+          description: err instanceof Error ? err.message : "Try scanning the code again.",
+        }),
+      });
       setZone(zoneData);
-      setCheckedIn(true);
       setAcknowledged(false);
-      
-      console.log("✅ Check-in completed successfully!");
-      
     } catch (error) {
       console.error("Check-in failed:", error);
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-      alert(`Failed to check into zone: ${errorMessage}\n\nPlease try again.`);
     } finally {
       setCheckingIn(false);
     }
-  }
+  }, []);
 
   async function checkOut() {
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-
-    await supabase
-      .from("worker_zone_map")
-      .delete()
-      .eq("worker_id", user.id);
-
+    const { error } = await supabase.from("worker_zone_map").delete().eq("worker_id", user.id);
+    if (error) {
+      sileo.error({ title: "Check-out failed", description: "Try again in a moment." });
+      return;
+    }
+    const left = zone;
     setZone(null);
-    setCheckedIn(false);
     setAcknowledged(false);
-    setAlerts([]);
+    sileo.info({
+      title: left ? `Checked out of ${left.name}` : "Checked out",
+      duration: 6000,
+      button: left ? { title: "Undo", onClick: () => void joinZoneById(left.id) } : undefined,
+    });
   }
 
   async function acknowledgeRequirements() {
     setAcknowledged(true);
-    
-    // Log acknowledgment
-    const supabase = createClient();
-    await supabase.from("worker_acknowledgments").insert({
+    const { error } = await createClient().from("worker_acknowledgments").insert({
       worker_id: workerId,
       zone_id: zone?.id,
       acknowledged_at: new Date().toISOString(),
-      requirements_version: zone?.required_ppe.join(",") || ""
+      requirements_version: zone?.required_ppe.join(",") || "",
     });
+    if (error) {
+      console.error("Acknowledgement not recorded:", error);
+      sileo.warning({ title: "Cleared on this device only", description: "Your confirmation couldn't be saved. Tell your supervisor." });
+    } else {
+      sileo.success({ title: "Cleared for work", description: "Stay safe. Check out when you leave the zone." });
+    }
   }
 
-  function dismissAlert(alertId: string) {
-    setAlerts(prev => prev.filter(alert => alert.id !== alertId));
+  async function dismissAlert(alertId: string) {
+    setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    // Best effort: mark as read so it doesn't return on reload. If RLS
+    // doesn't allow worker updates, the dismissal stays local.
+    await createClient().from("worker_alerts").update({ acknowledged_at: new Date().toISOString() }).eq("id", alertId);
   }
 
-  // QR Scanner logic (same as before)
+  // ── QR scanner ────────────────────────────────────────────────────────────
   async function stopScanner() {
     const scanner = qrRef.current;
     if (!scanner || qrStoppingRef.current) return;
-
     qrStoppingRef.current = true;
     try {
       await scanner.stop();
     } catch {
-      // Ignore errors
+      /* already stopped */
     } finally {
       try {
         await scanner.clear();
       } catch {
-        // Ignore errors
+        /* nothing to clear */
       }
       qrRef.current = null;
       qrStoppingRef.current = false;
@@ -263,7 +276,6 @@ export default function WorkerDashboard() {
 
   useEffect(() => {
     if (!scanning || !qrContainerRef.current || qrRef.current) return;
-
     const scanner = new Html5Qrcode(qrContainerRef.current.id);
     qrRef.current = scanner;
     let cancelled = false;
@@ -284,269 +296,264 @@ export default function WorkerDashboard() {
         if (cancelled) return;
         qrRef.current = null;
         setScanning(false);
+        sileo.error({
+          title: "Camera unavailable",
+          description: "Allow camera access in your browser settings to scan the zone code.",
+        });
       });
 
     return () => {
       cancelled = true;
       void stopScanner();
     };
-  }, [scanning]);
+  }, [scanning, joinZoneById]);
 
-  async function startQRScan() {
-    setScanning(true);
+  useEffect(() => () => void stopScanner(), []);
+
+  // ── Render ────────────────────────────────────────────────────────────────
+  if (loading) {
+    return (
+      <div role="status" className="px-3 pb-10 pt-3 sm:px-4 md:px-2 md:pt-2">
+        <span className="sr-only">Loading your dashboard</span>
+        <div aria-hidden className="skeleton mt-4 h-10 w-72" />
+        <div aria-hidden className="mt-6 grid gap-4 lg:grid-cols-12">
+          <div className="skeleton h-80 rounded-[24px] lg:col-span-7" />
+          <div className="skeleton h-80 rounded-[24px] lg:col-span-5" />
+        </div>
+      </div>
+    );
   }
 
-  useEffect(() => {
-    return () => {
-      void stopScanner();
-    };
-  }, []);
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const loggedIds = new Set((logged ?? []).map((c) => c.id));
+  const dex = Object.values(HAZMON_DATABASE).sort((x, y) => x.dexNumber - y.dexNumber);
 
   return (
-    <main className="min-h-screen px-6 py-10 max-w-md mx-auto">
-      {/* Alerts Section */}
-      {alerts.length > 0 && (
-        <div className="mb-6 space-y-2">
-          {alerts.map((alert) => (
-            <Card key={alert.id} className={`border-2 ${
-              alert.type === 'danger' ? 'border-corrosive bg-corrosive/10' :
-              alert.type === 'warning' ? 'border-hazard bg-hazard/10' :
-              'border-blue-500 bg-blue-500/10'
-            }`}>
-              <CardContent className="pt-4">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle size={16} className={
-                      alert.type === 'danger' ? 'text-corrosive' :
-                      alert.type === 'warning' ? 'text-hazard' : 'text-blue-500'
-                    } />
-                    <div>
-                      <p className="text-sm font-medium">{alert.message}</p>
-                      <p className="text-xs text-steel">
-                        {new Date(alert.timestamp).toLocaleTimeString()}
-                      </p>
-                    </div>
-                  </div>
-                  <button 
-                    onClick={() => dismissAlert(alert.id)}
-                    className="text-steel hover:text-paper text-xs"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      <div className="text-center mb-8">
-        <h1 className="font-display text-2xl font-bold mb-2">
-          Hello, {workerName}
+    <main className="px-3 pb-10 pt-3 sm:px-4 md:px-2 md:pt-2">
+      <div className="px-1 pb-2 pt-2">
+        <p className="text-sm text-muted">{today}</p>
+        <h1 className="mt-1 text-3xl font-semibold leading-tight sm:text-[2.1rem]">
+          <span className="text-muted/70">Hi, {workerName?.split(" ")[0]}.</span>
+          <br />
+          {zone ? `You're in ${zone.name}.` : "Where are you working today?"}
         </h1>
-        <p className="text-steel text-sm">Your workplace safety dashboard</p>
       </div>
 
-      {/* Quick Actions */}
-      <QuickActionButtons actions={workerQuickActions} />
-
-      {/* Check-in Flow */}
-      {!zone && !scanning && !checkingIn && (
-        <Card className="mb-6">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <QrCode size={20} />
-              Check Into Work Zone
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-steel text-sm mb-4">
-              Scan the QR code posted at your work zone to check in and receive safety briefing.
-            </p>
-            <Button onClick={startQRScan} size="lg" className="w-full">
-              <QrCode size={16} /> Scan Zone QR Code
-            </Button>
-          </CardContent>
-        </Card>
+      {/* Supervisor alerts: persistent, highest on the page. */}
+      {alerts.length > 0 && (
+        <section aria-labelledby="alerts-heading" className="mt-4">
+          <h2 id="alerts-heading" className="sr-only">Alerts from your supervisor</h2>
+          <ul className="space-y-2" aria-live="polite">
+            {alerts.map((alert) => {
+              const style = ALERT_STYLE[alert.type] ?? ALERT_STYLE.warning;
+              const Icon = style.icon;
+              return (
+                <li key={alert.id} className={cn("flex items-start gap-3 rounded-[20px] border p-4 shadow-[var(--shadow-card)]", style.tone)}>
+                  <Icon size={20} className="mt-0.5 shrink-0" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold uppercase tracking-wide">{style.label} · from your supervisor</p>
+                    <p className="alert-body mt-0.5 font-medium text-fg">{alert.message}</p>
+                    <p className="alert-meta tabular mt-1 text-xs text-muted">
+                      {new Date(alert.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(alert.id)}
+                    aria-label="Dismiss alert"
+                    className="-m-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-80 hover:bg-fg/10 hover:opacity-100"
+                  >
+                    <X size={18} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
-      {/* QR Scanner */}
-      <div
-        id="qr-reader"
-        ref={qrContainerRef}
-        className={scanning ? "w-full rounded-xl overflow-hidden mb-4" : "hidden"}
-      />
+      <div className="mt-4 grid gap-4 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-7">
+          {/* ── Not checked in ─────────────────────────────────────── */}
+          {!zone && (
+            <section className="glass rounded-[24px] p-5 sm:p-6" aria-labelledby="checkin-heading">
+              <h2 id="checkin-heading" className="flex items-center gap-2.5 text-lg font-semibold">
+                <span className="flex size-9 items-center justify-center rounded-full bg-surface shadow-[var(--shadow-card)]">
+                  <QrCode size={17} aria-hidden />
+                </span>
+                Check into a work zone
+              </h2>
+              <p className="mt-2 text-muted">Scan the QR code posted at the zone entrance. You&apos;ll see the PPE it requires.</p>
 
-      {scanning && (
-        <Card className="mb-4">
-          <CardContent className="pt-5">
-            <p className="text-center text-steel text-sm mb-3">
-              Point your camera at the zone QR code
-            </p>
-            <Button onClick={() => setScanning(false)} variant="outline" className="w-full">
-              Cancel
-            </Button>
-          </CardContent>
-        </Card>
-      )}
+              <div
+                id="qr-reader"
+                ref={qrContainerRef}
+                className={scanning ? "mt-5 w-full overflow-hidden rounded-[20px] bg-fg" : "hidden"}
+              />
 
-      {/* Checking In Status */}
-      {checkingIn && (
-        <Card className="mb-6">
-          <CardContent className="pt-5 text-center">
-            <div className="animate-spin w-6 h-6 border-2 border-hazard border-t-transparent rounded-full mx-auto mb-3" />
-            <p className="text-steel">Checking into zone...</p>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Zone Information & Safety Briefing */}
-      {zone && checkedIn && (
-        <div className="space-y-6">
-          {/* Check-in Confirmation */}
-          <Card className="border-safe/30 bg-safe/5">
-            <CardContent className="pt-5">
-              <div className="flex items-center gap-3 mb-3">
-                <CheckCircle2 size={20} className="text-safe" />
-                <div>
-                  <p className="text-xs uppercase text-steel font-display tracking-wide">
-                    Checked in to
-                  </p>
-                  <p className="font-display font-bold text-lg">{zone.name}</p>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <Button onClick={checkOut} variant="outline" size="sm" className="flex-1">
-                  <ArrowLeft size={14} /> Check Out
+              {checkingIn ? (
+                <p role="status" className="mt-5 flex items-center gap-2 text-sm text-muted">
+                  <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-hazard border-t-transparent" />
+                  Checking in…
+                </p>
+              ) : scanning ? (
+                <Button onClick={() => setScanning(false)} variant="outline" className="mt-5 w-full">
+                  Cancel
                 </Button>
-                <Badge variant="safe" className="px-3 py-1">
-                  <Users size={12} /> Monitored
-                </Badge>
-              </div>
-            </CardContent>
-          </Card>
+              ) : (
+                <Button onClick={() => setScanning(true)} size="lg" className="mt-5 w-full">
+                  <QrCode size={18} aria-hidden /> Scan zone QR code
+                </Button>
+              )}
+            </section>
+          )}
 
-          {/* Monitoring Notice */}
-          <Card className="border-blue-500/30 bg-blue-500/5">
-            <CardContent className="pt-5">
-              <div className="flex items-start gap-3">
-                <Camera size={18} className="text-blue-500 mt-0.5" />
-                <div>
-                  <h3 className="font-display font-semibold text-sm mb-1">Live Safety Monitoring</h3>
-                  <p className="text-xs text-steel">
-                    This zone is monitored by safety cameras. Ensure all required PPE is worn. 
-                    You will receive alerts if safety violations are detected.
-                  </p>
+          {/* ── Checked in ─────────────────────────────────────────── */}
+          {zone && (
+            <section className="glass rounded-[24px] p-5 sm:p-6" aria-labelledby="ppe-heading">
+              <div className="flex items-start justify-between gap-4">
+                <h2 id="ppe-heading" className="text-lg font-semibold">Required PPE</h2>
+                <Button onClick={checkOut} variant="outline" size="sm">
+                  <LogOut size={15} aria-hidden /> Check out
+                </Button>
+              </div>
+              {zone.required_ppe.length > 0 ? (
+                <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {zone.required_ppe.map((ppe) => (
+                    <li key={ppe} className="flex min-h-14 items-center gap-2.5 rounded-2xl bg-surface px-4 text-sm font-medium capitalize shadow-[var(--shadow-card)]">
+                      <span aria-hidden className="ghs-diamond text-hazard" />
+                      {ppe.replace(/[_-]/g, " ")}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2 text-sm text-muted">No PPE specified for this zone.</p>
+              )}
+
+              {zone.additional_requirements && (
+                <div className="mt-5">
+                  <h3 className="text-sm font-semibold">Also required</h3>
+                  <p className="mt-1 text-sm text-muted">{zone.additional_requirements}</p>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
+              )}
 
-          {/* PPE Requirements & Safety Briefing */}
-          {!acknowledged && (
-            <Card className="border-hazard/30">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Shield size={18} />
-                  Safety Requirements
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {zone.required_ppe.length > 0 && (
-                  <div>
-                    <p className="font-display font-semibold text-sm mb-3">Required PPE:</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {zone.required_ppe.map((ppe, i) => (
-                        <div key={i} className="flex items-center gap-2 p-2 bg-hazard/10 rounded-lg">
-                          <span className="text-xs">🛡️</span>
-                          <span className="text-sm font-medium capitalize">
-                            {ppe.replace(/_/g, ' ')}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+              {zone.hazard_types.length > 0 && (
+                <div className="mt-5">
+                  <h3 className="text-sm font-semibold">Hazards in this zone</h3>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {Array.from(new Set(zone.hazard_types)).map((h) => (
+                      <li key={h} className="inline-flex items-center gap-1.5 rounded-full border border-danger/30 bg-danger/10 px-3 py-1 text-sm text-danger">
+                        <span aria-hidden className="ghs-diamond" />
+                        {hazardTitle(h)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-                {zone.additional_requirements && (
-                  <div>
-                    <p className="font-display font-semibold text-sm mb-2">Additional Requirements:</p>
-                    <p className="text-sm p-3 bg-ink/50 rounded-lg">
-                      {zone.additional_requirements}
-                    </p>
-                  </div>
-                )}
-
-                {zone.hazard_types.length > 0 && (
-                  <div>
-                    <p className="font-display font-semibold text-sm mb-2">Workplace Hazards:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {zone.hazard_types.map((hazard, i) => (
-                        <span 
-                          key={i} 
-                          className="px-2 py-1 bg-corrosive/10 text-corrosive text-xs rounded-full"
-                        >
-                          {hazard.replace("GHS_Symbol_", "Symbol ")}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="border-t border-hazard/20 pt-4">
-                  <div className="bg-hazard/10 p-3 rounded-lg mb-4">
-                    <h4 className="font-display font-semibold text-sm mb-2 text-hazard">
-                      ⚠️ Safety Acknowledgment Required
-                    </h4>
-                    <p className="text-xs text-steel">
-                      By clicking "I Understand", you confirm that you have:
-                    </p>
-                    <ul className="text-xs text-steel mt-2 space-y-1">
-                      <li>• Equipped all required PPE listed above</li>
-                      <li>• Read and understand the safety requirements</li>
-                      <li>• Will follow all safety protocols in this zone</li>
-                      <li>• Understand you are being monitored for compliance</li>
-                    </ul>
-                  </div>
-                  
-                  <Button onClick={acknowledgeRequirements} className="w-full" size="lg">
-                    <CheckCircle2 size={16} />
-                    I Understand - Start Work
+              {!acknowledged ? (
+                <div className="mt-6 border-t border-line pt-5">
+                  <p className="text-sm text-muted">
+                    Confirm you are wearing the PPE above, have read the requirements, and will follow this zone&apos;s
+                    safety rules.
+                  </p>
+                  <Button onClick={acknowledgeRequirements} className="mt-4 w-full" size="lg" variant="accent">
+                    <CheckCircle2 size={18} aria-hidden /> I&apos;m equipped, start work
                   </Button>
                 </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Work Status - After Acknowledgment */}
-          {acknowledged && (
-            <div className="space-y-4">
-              <Card className="border-safe/30 bg-safe/5">
-                <CardContent className="pt-5 text-center">
-                  <CheckCircle2 size={32} className="mx-auto mb-3 text-safe" />
-                  <h3 className="font-display font-bold text-lg mb-2">Ready to Work</h3>
-                  <p className="text-steel text-sm">
-                    You are now cleared for work in {zone.name}. Stay safe and follow all protocols.
-                  </p>
-                </CardContent>
-              </Card>
-
-              {/* Quick Reference */}
-              <Card className="bg-ink/50">
-                <CardContent className="pt-5">
-                  <h3 className="font-display font-semibold text-sm mb-3">💡 Quick Safety Reference</h3>
-                  <ul className="text-xs text-steel space-y-1">
-                    <li>• Keep all required PPE on during work</li>
-                    <li>• Report any safety concerns immediately</li>
-                    <li>• You are being monitored - alerts will be sent if needed</li>
-                    <li>• Remember to check out when leaving the area</li>
-                  </ul>
-                </CardContent>
-              </Card>
-            </div>
+              ) : (
+                <p className="mt-6 flex items-center gap-2 border-t border-line pt-5 font-medium text-ok">
+                  <CheckCircle2 size={18} aria-hidden /> Cleared for work. Check out when you leave the zone.
+                </p>
+              )}
+            </section>
           )}
         </div>
-      )}
+
+        <div className="space-y-4 lg:col-span-5">
+          {/* Shift status: the dark hero panel */}
+          <section aria-label="Shift status" className="relative isolate overflow-hidden rounded-[24px] bg-fg p-6 text-canvas shadow-[var(--shadow-float)]">
+            <div aria-hidden className="absolute -right-20 -top-20 -z-10 size-64 rounded-full bg-hazard/45 blur-3xl" />
+            <p className="text-sm text-canvas/70">Shift status</p>
+            <p className="mt-2 flex items-center gap-2.5 text-2xl font-semibold">
+              {zone ? (
+                acknowledged ? (
+                  <><ShieldCheck size={24} aria-hidden /> Cleared for work</>
+                ) : (
+                  <><AlertTriangle size={24} aria-hidden className="text-[#e2783f]" /> Confirm your PPE</>
+                )
+              ) : (
+                <><QrCode size={24} aria-hidden /> Not checked in</>
+              )}
+            </p>
+            <p className="mt-2 flex items-start gap-2 text-sm text-canvas/75">
+              <Camera size={16} className="mt-0.5 shrink-0" aria-hidden />
+              {zone
+                ? "Cameras in this zone check PPE automatically. Your supervisor is alerted to violations."
+                : "Scan the zone's QR code to see its PPE and start your shift."}
+            </p>
+          </section>
+
+          {/* Field log progress: one cell per hazard class */}
+          <section className="glass rounded-[24px] p-5" aria-labelledby="log-heading">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="log-heading" className="flex items-center gap-2.5 text-[15px] font-semibold">
+                <span className="flex size-8 items-center justify-center rounded-full bg-surface shadow-[var(--shadow-card)]">
+                  <BookMarked size={15} aria-hidden />
+                </span>
+                Field log
+              </h2>
+              <Link href="/worker/hazdex" className="inline-flex h-8 items-center rounded-full border border-line bg-surface/70 px-3 text-xs font-medium text-muted hover:text-fg">
+                View all
+              </Link>
+            </div>
+            <p className="mt-4 text-4xl font-semibold tracking-tight">
+              {logged === null ? <span className="skeleton inline-block h-9 w-20 align-middle" /> : loggedIds.size}
+              <span className="text-xl text-muted"> / {dex.length}</span>
+            </p>
+            <p className="text-xs text-muted">hazard classes you can recognise</p>
+            <ul className="mt-4 grid grid-cols-9 gap-1.5" aria-label="Hazard classes logged">
+              {dex.map((h) => {
+                const has = loggedIds.has(h.id);
+                const art = hazmonArt(h.id, h.artworkPath);
+                return (
+                  <li
+                    key={h.id}
+                    title={`${h.name}${has ? "" : " (not yet logged)"}`}
+                    className={cn(
+                      "relative aspect-square overflow-hidden rounded-lg",
+                      has ? "ring-2 ring-hazard" : "bg-raised"
+                    )}
+                  >
+                    {has && art ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={art} alt="" className="h-full w-full object-cover" />
+                    ) : has ? (
+                      <span className="block h-full w-full bg-hazard" />
+                    ) : null}
+                    <span className="sr-only">{h.name}: {has ? "logged" : "not yet logged"}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <nav aria-label="Worker tools" className="grid grid-cols-2 gap-3">
+            <Link href="/worker/scan" className="glass group flex flex-col gap-6 rounded-[24px] p-5 transition-transform hover:-translate-y-0.5">
+              <span className="flex size-10 items-center justify-center rounded-full bg-hazard text-on-hazard">
+                <ScanLine size={18} aria-hidden />
+              </span>
+              <span className="font-medium">Scan a label</span>
+            </Link>
+            <Link href="/worker/hazdex" className="glass group flex flex-col gap-6 rounded-[24px] p-5 transition-transform hover:-translate-y-0.5">
+              <span className="flex size-10 items-center justify-center rounded-full bg-fg text-canvas">
+                <BookMarked size={18} aria-hidden />
+              </span>
+              <span className="font-medium">Field log</span>
+            </Link>
+          </nav>
+        </div>
+      </div>
     </main>
   );
 }

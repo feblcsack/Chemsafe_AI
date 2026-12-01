@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useEffect } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { detectGHS, getSession, type Detection } from "@/lib/onnx/inference";
 import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle2, ScanSearch } from "lucide-react";
@@ -288,18 +287,12 @@ export default function GHSScanner({ onResult }: Props) {
   return (
     <div className="relative w-full max-w-md mx-auto">
       {/* margin note above the viewfinder */}
-      <p className="font-hand text-[#B8481E] text-sm mb-2 ml-1 -rotate-1">
+      <p className="font-[family-name:var(--font-hand)] text-hazard text-xl mb-2 ml-2">
         {ready ? "center the label in frame" : "waking up the camera…"}
       </p>
 
-      <motion.div
-        animate={
-          captureSuccess
-            ? { scale: 1.01 }
-            : { scale: 1 }
-        }
-        transition={{ type: "spring", stiffness: 220, damping: 20 }}
-        className="relative rounded-sm overflow-hidden border-[3px] border-dashed border-[#1C1A16]/70 bg-[#1C1A16] aspect-[3/4]"
+      <div
+        className="relative rounded-[28px] overflow-hidden bg-fg aspect-[3/4] shadow-[var(--shadow-float)] ring-1 ring-fg/10"
       >
         <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
 
@@ -307,13 +300,9 @@ export default function GHSScanner({ onResult }: Props) {
         <ScannerCorners />
 
         {displayDetections.map((d, i) => (
-          <motion.div
+          <div
             key={`${d.class}-${i}`}
-            layout
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.16 }}
-            className="absolute border-2 border-[#B8481E] rounded-sm bg-[#B8481E]/10"
+            className="absolute border-2 border-danger rounded-xl bg-danger/10"
             style={{
               left: `${(d.box[0] / videoSize.width) * 100}%`,
               top: `${(d.box[1] / videoSize.height) * 100}%`,
@@ -321,88 +310,65 @@ export default function GHSScanner({ onResult }: Props) {
               height: `${((d.box[3] - d.box[1]) / videoSize.height) * 100}%`,
             }}
           >
-            <motion.span
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.18 }}
-              className="absolute -top-6 left-0 bg-[#F7F4EC] text-[#1C1A16] text-[10px] px-1.5 py-0.5 rounded-sm font-hand font-bold tracking-tight border border-[#1C1A16]/40"
+            <span
+              className="absolute -top-6 left-0 bg-canvas text-fg text-[10px] px-1.5 py-0.5 rounded-xl font-bold tracking-tight border border-line-strong"
             >
               {d.class.replace("GHS_Symbol_", "")} · {Math.round(d.confidence * 100)}%
-            </motion.span>
-          </motion.div>
+            </span>
+          </div>
         ))}
 
-        <AnimatePresence>
+        <>
           {captureSuccess && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
-              className="absolute inset-0 flex items-center justify-center bg-[#1C1A16]/70 backdrop-blur-[2px]"
+            <div
+              className="absolute inset-0 flex items-center justify-center bg-canvas/80 backdrop-blur-sm"
             >
-              <motion.div
-                initial={{ scale: 0.72 }}
-                animate={{ scale: [0.72, 1.02, 1] }}
-                transition={{ duration: 0.45, ease: "easeOut" }}
+              <div
                 className="relative text-center px-5"
               >
                 {/* radiating rings behind the checkmark, ink-on-paper style
                     rather than a generic confetti burst */}
                 <div className="relative mx-auto mb-4 h-16 w-16">
                   {[0, 1].map((ring) => (
-                    <motion.span
+                    <span
                       key={ring}
-                      initial={{ scale: 0.9, opacity: 0.5 }}
-                      animate={{ scale: 1.9, opacity: 0 }}
-                      transition={{
-                        duration: 1.1,
-                        delay: ring * 0.28,
-                        ease: "easeOut",
-                        repeat: Infinity,
-                        repeatDelay: 0.3,
-                      }}
-                      className="absolute inset-0 rounded-full border-2 border-[#7CB98E]"
+                      className="absolute inset-0 rounded-full border-2 border-ok"
                     />
                   ))}
-                  <motion.div
-                    initial={{ rotate: -20 }}
-                    animate={{ rotate: 0 }}
-                    transition={{ type: "spring", stiffness: 260, damping: 14, delay: 0.05 }}
-                    className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-[#F7F4EC]/60 bg-[#3D6B4F]/20"
+                  <div
+                    className="relative flex h-16 w-16 items-center justify-center rounded-full border-2 border-line-strong bg-ok/10"
                   >
-                    <CheckCircle2 className="text-[#7CB98E]" size={28} />
-                  </motion.div>
+                    <CheckCircle2 className="text-ok" size={28} />
+                  </div>
                 </div>
-                <p className="font-display text-base font-bold text-[#F7F4EC]">Pictogram detected</p>
-                <p className="mt-1 text-sm text-[#F7F4EC]/70 font-hand">{captureStatus}</p>
-              </motion.div>
-            </motion.div>
+                <p className="font-display text-base font-bold text-fg">Pictogram detected</p>
+                <p className="mt-1 text-sm text-fg/80 ">{captureStatus}</p>
+              </div>
+            </div>
           )}
-        </AnimatePresence>
+        </>
 
         {!ready && !error && (
-          <div className="absolute inset-0 flex items-center justify-center text-[#F7F4EC]/80 text-sm gap-2">
+          <div className="absolute inset-0 flex items-center justify-center text-canvas/80 text-sm gap-2">
             <Loader2 className="animate-spin" size={16} /> Starting camera...
           </div>
         )}
-      </motion.div>
+      </div>
 
       <canvas ref={canvasRef} className="hidden" />
 
       {error && (
-        <p className="text-[#B8481E] text-sm mt-2 font-hand">{error}</p>
+        <p className="text-danger text-sm mt-2 ">{error}</p>
       )}
 
       {modelProgress !== null && !error && (
         <div className="mt-3">
-          <p className="text-[#1C1A16]/70 text-xs font-hand mb-1">
+          <p className="text-muted text-xs mb-1">
             Downloading detection model{modelProgress > 0 ? ` · ${modelProgress}%` : "…"}
           </p>
-          <div className="h-1.5 w-full rounded-full bg-[#1C1A16]/10 overflow-hidden">
-            <motion.div
-              className="h-full bg-[#B8481E]"
-              animate={{ width: `${Math.max(modelProgress, 4)}%` }}
-              transition={{ ease: "easeOut" }}
+          <div className="h-1.5 w-full rounded-full bg-raised overflow-hidden">
+            <div
+              className="h-full bg-danger"
             />
           </div>
         </div>
@@ -411,7 +377,7 @@ export default function GHSScanner({ onResult }: Props) {
       <button
         onClick={handleCapture}
         disabled={!ready || scanning || modelProgress !== null}
-        className="w-full mt-4 inline-flex items-center justify-center gap-2 rounded-md bg-[#1C1A16] text-[#F7F4EC] px-6 py-3.5 font-medium text-sm hover:bg-[#3A362E] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        className="w-full mt-4 inline-flex items-center justify-center gap-2 rounded-full bg-hazard text-on-hazard px-6 py-3.5 shadow-[var(--shadow-card)] font-medium text-sm hover:bg-hazard-strong disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {scanning ? (
           <>
@@ -433,7 +399,7 @@ export default function GHSScanner({ onResult }: Props) {
 
 /** Hand-drawn corner brackets for the viewfinder, drawn as SVG ink strokes. */
 function ScannerCorners() {
-  const stroke = "#F7F4EC";
+  const stroke = "#faf8f5";
   return (
     <svg
       className="pointer-events-none absolute inset-3 w-[calc(100%-1.5rem)] h-[calc(100%-1.5rem)] opacity-70"

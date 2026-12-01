@@ -1,17 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import { useHouseholdHazdex } from "@/lib/useHouseholdHazdex";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
+import { useRouter } from "next/navigation";
+import { sileo } from "sileo";
 import GHSScanner from "@/components/GHSScanner";
 import EnhancedHazardResult from "@/components/EnhancedHazardResult";
 import HazmonCardReveal from "@/components/HazmonCardReveal";
 import CombinationAlert from "@/components/CombinationAlert";
-import QuickActionButtons, { householdQuickActions } from "@/components/QuickActionButtons";
 import { householdHazmonService } from "@/lib/hazmonService.household";
 import { GHSCategory, HazmonCard, CombinationAlert as CombinationAlertType } from "@/types/hazmon";
 import { getGHSByCategory, getGHSByClass } from "@/lib/ghs";
 import type { Detection } from "@/lib/onnx/inference";
+import { apiFetch, apiJson } from "@/lib/api";
+import PageHeader from "@/components/PageHeader";
 import {
   ArrowLeft,
   Loader2,
@@ -24,6 +27,13 @@ import {
   FlaskConical,
   ChevronDown,
 } from "lucide-react";
+
+interface PubChemCompound {
+  cid?: number;
+  IUPACName?: string;
+  MolecularFormula?: string;
+  CanonicalSMILES?: string;
+}
 
 interface HazardInfo {
   class: string;
@@ -81,9 +91,10 @@ const SAFETY_EDUCATION = {
 };
 
 export default function ScanPage() {
+  const router = useRouter();
   const [detections, setDetections] = useState<Detection[] | null>(null);
   const [hazards, setHazards] = useState<HazardInfo[]>([]);
-  const [pubchemData, setPubchemData] = useState<any>(null);
+  const [pubchemData, setPubchemData] = useState<PubChemCompound | null>(null);
   const [loading, setLoading] = useState(false);
   const [showEducation, setShowEducation] = useState(false);
 
@@ -91,7 +102,9 @@ export default function ScanPage() {
   const [hazmonCard, setHazmonCard] = useState<HazmonCard | null>(null);
   const [isNewDiscovery, setIsNewDiscovery] = useState(false);
   const [combinationAlert, setCombinationAlert] = useState<CombinationAlertType | null>(null);
-  const [hazdexStats, setHazdexStats] = useState(householdHazmonService.getHazdexStats());
+  // Read via useSyncExternalStore: reading localStorage during render
+  // caused a server/client hydration mismatch.
+  const hazdexStats = useHouseholdHazdex()?.stats ?? null;
 
   // Map GHS class to category (backed by the shared GHS reference data)
   function mapGHSToCategory(ghsClass: string): GHSCategory | null {
@@ -112,6 +125,12 @@ export default function ScanPage() {
 
   async function handleResult(dets: Detection[], text: string, conf: number) {
     setDetections(dets);
+    if (dets.length === 0) {
+      sileo.info({
+        title: "No hazard pictogram found",
+        description: "Try more light and fill the frame with the red diamond on the label.",
+      });
+    }
     setShowEducation(false);
 
     // Process Hazmon for the primary detection
@@ -134,6 +153,14 @@ export default function ScanPage() {
 
           setHazmonCard(result.hazmonCard);
           setIsNewDiscovery(result.isNewDiscovery);
+          // A first catch gets the full card reveal; a repeat gets a quiet note.
+          if (!result.isNewDiscovery) {
+            sileo.success({
+              title: `${result.hazmonCard.name} logged again`,
+              description: `Seen ${result.hazmonCard.timesEncountered} times on this device.`,
+              button: { title: "Open Hazdex", onClick: () => router.push("/hazdex") },
+            });
+          }
 
           if (result.combinationAlert) {
             // Show combination alert after a short delay
@@ -142,8 +169,6 @@ export default function ScanPage() {
             }, 1500);
           }
 
-          // Update stats
-          setHazdexStats(householdHazmonService.getHazdexStats());
         } catch (error) {
           console.error('Hazmon processing error:', error);
         }
@@ -152,10 +177,10 @@ export default function ScanPage() {
 
     await lookupHazards(dets.map((d) => d.class));
 
-    // Log scan (no OCR needed anymore)
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/scans/household`, {
+    // Anonymous, fire-and-forget usage log.
+    apiFetch("/scans/household", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      auth: false,
       body: JSON.stringify({
         hazard_detected: dets.map((d) => d.class),
         session_id: crypto.randomUUID(),
@@ -166,265 +191,153 @@ export default function ScanPage() {
   async function lookupHazards(classes: string[]) {
     setLoading(true);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/pubchem/lookup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ghs_classes: classes, product_name_text: null }),
-      });
-      const data = await res.json();
+      const data = await apiJson<{ hazards: HazardInfo[]; pubchem_compound: PubChemCompound | null }>(
+        "/pubchem/lookup",
+        { method: "POST", auth: false, body: JSON.stringify({ ghs_classes: classes, product_name_text: null }) },
+        "Hazard details are unavailable right now."
+      );
       setHazards(data.hazards || []);
       setPubchemData(data.pubchem_compound);
+    } catch (e) {
+      // The on-device result is still shown; only the extra detail is missing.
+      setHazards([]);
+      setPubchemData(null);
+      sileo.warning({ title: "Showing on-device result only", description: (e as Error).message });
     } finally {
       setLoading(false);
     }
   }
 
+  const sections = [
+    { ...SAFETY_EDUCATION.storage, items: SAFETY_EDUCATION.storage.tips },
+    { ...SAFETY_EDUCATION.mixing, items: SAFETY_EDUCATION.mixing.dangers },
+    { ...SAFETY_EDUCATION.emergency, items: SAFETY_EDUCATION.emergency.actions },
+    { ...SAFETY_EDUCATION.disposal, items: SAFETY_EDUCATION.disposal.guidelines },
+  ];
+
   return (
-    <main className="relative min-h-screen bg-[#F7F4EC] text-[#1C1A16] font-body px-6 py-10 pt-24">
-      <style jsx global>{`
-        @import url("https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap");
-        .font-display { font-family: "Space Grotesk", sans-serif; }
-        .font-hand { font-family: "Kalam", cursive; }
-        .font-body { font-family: "Inter", sans-serif; }
-      `}</style>
-      <div
-        className="pointer-events-none fixed inset-0 z-0 opacity-[0.3]"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(transparent, transparent 35px, #D8D2C2 35px, #D8D2C2 36px)",
-        }}
+    <main className="mx-auto max-w-3xl px-4 pb-16 pt-24 sm:px-6 sm:pt-28">
+      <PageHeader
+        title="Scan a hazard label"
+        description="Point your camera at the pictogram on a product. Detection runs on your device; nothing is uploaded to read a label."
+        actions={
+          hazdexStats && (
+            <Link
+              href="/hazdex"
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-line-strong bg-surface px-4 text-sm font-medium shadow-[var(--shadow-card)] transition-colors hover:bg-raised"
+            >
+              <BookMarked size={16} aria-hidden />
+              <span className="tabular">{hazdexStats.totalCollected}/{hazdexStats.totalPossible}</span> logged
+            </Link>
+          )
+        }
       />
 
-      <div className="relative z-10 max-w-3xl mx-auto">
-        {/* ---- top bar: back + page identity, always visible so orientation is clear ---- */}
-        <div className="flex items-center justify-between mb-6">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-sm text-[#5B5548] hover:text-[#1C1A16] transition-colors"
-          >
-            <ArrowLeft size={14} /> Home
-          </Link>
-          <Link
-            href="/hazdex"
-            className="inline-flex items-center gap-1.5 text-sm font-medium border border-dashed border-[#1C1A16]/30 rounded-full px-3 py-1 hover:border-[#1C1A16]/70 transition-colors"
-          >
-            <BookMarked size={14} />
-            {hazdexStats.totalCollected}/{hazdexStats.totalPossible} logged
-          </Link>
-        </div>
+      <GHSScanner onResult={handleResult} />
 
-        {/* ---- page identity: what tool this is, no ambiguity ---- */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-8"
-        >
-          <span className="font-hand text-[#B8481E] text-base -rotate-1 inline-block mb-2">
-            household chemical scanner
-          </span>
-          <h1 className="font-display text-2xl md:text-3xl font-bold mb-2">
-            Scan a hazard label
-          </h1>
-          <p className="text-[#5B5548] text-sm max-w-lg">
-            Point your camera at the pictogram on a household product. Detection
-            runs on your device — nothing is uploaded just to read a label.
-          </p>
-        </motion.div>
+      {loading && (
+        <p role="status" className="mt-8 flex items-center justify-center gap-2 text-muted">
+          <Loader2 className="animate-spin" size={18} aria-hidden />
+          Looking up hazard details…
+        </p>
+      )}
 
-        {/* ---- quick nav ---- */}
-        {!detections && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05 }}
-            className="mb-6"
-          >
-            <QuickActionButtons actions={householdQuickActions} />
-          </motion.div>
-        )}
-
-        {/* ---- collapsible safety reference, so it doesn't compete with the scanner ---- */}
-        {!detections && (
-          <div className="mb-8 border border-dashed border-[#1C1A16]/30 rounded-sm bg-[#FBF9F3]">
+      {detections && !loading && (
+        <div className="mt-8">
+          <EnhancedHazardResult detections={detections} hazards={hazards} pubchemData={pubchemData} />
+          <div className="mt-8 text-center">
             <button
-              onClick={() => setShowEducation((v) => !v)}
-              className="w-full flex items-center justify-between px-4 py-3 text-left"
+              type="button"
+              onClick={() => {
+                setDetections(null);
+                setHazards([]);
+                setPubchemData(null);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-hazard hover:underline"
             >
-              <span className="inline-flex items-center gap-2 font-display font-semibold text-sm">
-                <BookOpen size={16} />
-                Safety reference — storage, mixing, emergencies, disposal
-              </span>
-              <ChevronDown
-                size={16}
-                className={`transition-transform ${showEducation ? "rotate-180" : ""}`}
-              />
+              <ArrowLeft size={15} aria-hidden /> Scan another product
             </button>
-
-            <AnimatePresence>
-              {showEducation && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.25 }}
-                  className="overflow-hidden"
-                >
-                  <div className="px-4 pb-5 pt-1 space-y-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {[SAFETY_EDUCATION.storage, SAFETY_EDUCATION.mixing].map((section) => {
-                        const Icon = section.icon;
-                        const items = "tips" in section ? section.tips : section.dangers;
-                        return (
-                          <div key={section.title} className="border border-dashed border-[#1C1A16]/25 rounded-sm p-4">
-                            <h3 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
-                              <Icon size={15} className="text-[#B8481E]" />
-                              {section.title}
-                            </h3>
-                            <ul className="space-y-1.5 text-xs text-[#5B5548] leading-relaxed">
-                              {items.map((item, i) => (
-                                <li key={i} className="flex gap-2">
-                                  <span className="text-[#1C1A16]/40 flex-shrink-0">—</span>
-                                  <span>{item}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {[SAFETY_EDUCATION.emergency, SAFETY_EDUCATION.disposal].map((section) => {
-                        const Icon = section.icon;
-                        const items = "actions" in section ? section.actions : section.guidelines;
-                        return (
-                          <div key={section.title} className="border border-dashed border-[#1C1A16]/25 rounded-sm p-4">
-                            <h3 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
-                              <Icon size={15} className="text-[#B8481E]" />
-                              {section.title}
-                            </h3>
-                            <ul className="space-y-1.5 text-xs text-[#5B5548] leading-relaxed">
-                              {items.map((item, i) => (
-                                <li key={i} className="flex gap-2">
-                                  <span className="text-[#1C1A16]/40 flex-shrink-0">—</span>
-                                  <span>{item}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* emergency numbers, kept unmistakably serious even in the paper theme */}
-                    <div className="border-2 border-[#B8481E]/40 rounded-sm p-4 bg-[#B8481E]/5">
-                      <div className="flex items-center justify-center gap-8 flex-wrap text-center">
-                        <div>
-                          <p className="text-xs text-[#5B5548] mb-1 flex items-center gap-1 justify-center">
-                            <PhoneCall size={12} /> Poison Control (US)
-                          </p>
-                          <a href="tel:18002221222" className="text-lg font-display font-bold text-[#B8481E] hover:underline">
-                            1-800-222-1222
-                          </a>
-                        </div>
-                        <div className="h-8 w-px bg-[#1C1A16]/15" />
-                        <div>
-                          <p className="text-xs text-[#5B5548] mb-1 flex items-center gap-1 justify-center">
-                            <PhoneCall size={12} /> Emergency Services
-                          </p>
-                          <a href="tel:911" className="text-lg font-display font-bold text-[#B8481E] hover:underline">
-                            911
-                          </a>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* ---- the scanner itself: the primary action on this page ---- */}
-        <GHSScanner onResult={handleResult} />
-
-        {loading && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="text-center mt-8"
-          >
-            <div className="inline-flex items-center justify-center gap-2 text-[#5B5548] font-hand text-base">
-              <Loader2 className="animate-spin" size={18} />
-              <span>looking up hazard details…</span>
+      {/* Safety reference: collapsed so it never competes with the scanner. */}
+      {!detections && (
+        <details
+          open={showEducation}
+          onToggle={(e) => setShowEducation((e.target as HTMLDetailsElement).open)}
+          className="group mt-8 rounded-[var(--radius-panel)] border border-line bg-surface"
+        >
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-2 text-sm font-semibold">
+              <BookOpen size={16} aria-hidden />
+              Household safety reference: storage, mixing, emergencies, disposal
+            </span>
+            <ChevronDown size={16} aria-hidden className="shrink-0 text-muted transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="space-y-4 border-t border-line p-4">
+            {/* Emergency numbers first: the reason most people open this. */}
+            <div className="flex flex-wrap gap-x-8 gap-y-3 rounded-[var(--radius-control)] border border-danger/50 bg-danger/10 p-4">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs text-muted"><PhoneCall size={12} aria-hidden /> Poison Control (US)</p>
+                <a href="tel:18002221222" className="tabular text-lg font-semibold text-danger hover:underline">1-800-222-1222</a>
+              </div>
+              <div>
+                <p className="flex items-center gap-1.5 text-xs text-muted"><PhoneCall size={12} aria-hidden /> Emergency services (US)</p>
+                <a href="tel:911" className="tabular text-lg font-semibold text-danger hover:underline">911</a>
+              </div>
             </div>
-          </motion.div>
-        )}
+            <div className="grid gap-4 md:grid-cols-2">
+              {sections.map((section) => {
+                const Icon = section.icon;
+                return (
+                  <section key={section.title} className="rounded-[var(--radius-control)] border border-line p-4">
+                    <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                      <Icon size={15} className="text-hazard" aria-hidden />
+                      {section.title}
+                    </h3>
+                    <ul className="space-y-1.5 text-sm leading-relaxed text-muted">
+                      {section.items.map((item) => (
+                        <li key={item} className="flex gap-2">
+                          <span aria-hidden className="ghs-diamond mt-2 text-line-strong" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+        </details>
+      )}
 
-        <AnimatePresence>
-          {detections && !loading && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.5 }}
-              className="mt-8"
-            >
-              <EnhancedHazardResult
-                detections={detections}
-                hazards={hazards}
-                pubchemData={pubchemData}
-              />
+      {hazmonCard && (
+        <HazmonCardReveal
+          hazmonCard={hazmonCard}
+          isNew={isNewDiscovery}
+          onClose={() => {
+            setHazmonCard(null);
+            setIsNewDiscovery(false);
+          }}
+          onViewSafety={() => {
+            setHazmonCard(null);
+            document.querySelector("[data-hazard-result]")?.scrollIntoView({ behavior: "smooth" });
+          }}
+        />
+      )}
 
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: 0.5 }}
-                className="text-center mt-8"
-              >
-                <button
-                  onClick={() => {
-                    setDetections(null);
-                    setHazards([]);
-                    setPubchemData(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-sm text-[#B8481E] hover:underline font-display font-semibold"
-                >
-                  <ArrowLeft size={14} /> Scan another product
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Hazmon Card Reveal */}
-        {hazmonCard && (
-          <HazmonCardReveal
-            hazmonCard={hazmonCard}
-            isNew={isNewDiscovery}
-            onClose={() => {
-              setHazmonCard(null);
-              setIsNewDiscovery(false);
-            }}
-            onViewSafety={() => {
-              setHazmonCard(null);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        )}
-
-        {/* Combination Alert */}
-        {combinationAlert && (
-          <CombinationAlert
-            combination={combinationAlert}
-            onClose={() => setCombinationAlert(null)}
-            onViewProcedure={() => {
-              setCombinationAlert(null);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        )}
-      </div>
+      {combinationAlert && (
+        <CombinationAlert
+          combination={combinationAlert}
+          onClose={() => setCombinationAlert(null)}
+          onViewProcedure={() => {
+            setCombinationAlert(null);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
     </main>
   );
 }

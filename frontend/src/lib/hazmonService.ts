@@ -241,9 +241,12 @@ export class HazmonService {
     completionPercent: number;
     recentDiscoveries: HazmonCard[];
   }> {
-    const allHazmons = await this.getUserHazdex(userId);
-    const totalPossible = Object.keys(HAZMON_DATABASE).length;
+    return this.statsFor(await this.getUserHazdex(userId));
+  }
 
+  /** Stats for a collection the caller already loaded (avoids a second query). */
+  statsFor(allHazmons: HazmonCard[]) {
+    const totalPossible = Object.keys(HAZMON_DATABASE).length;
     return {
       totalCollected: allHazmons.length,
       totalPossible,

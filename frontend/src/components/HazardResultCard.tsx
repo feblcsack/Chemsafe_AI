@@ -36,10 +36,10 @@ export default function HazardResultCard({
     return (
       <Card className="max-w-md mx-auto mt-6">
         <CardContent className="pt-5 flex gap-3">
-          <AlertTriangle className="text-steel shrink-0" size={18} />
+          <AlertTriangle className="text-muted shrink-0" size={18} />
           <div>
             <p className="font-display font-bold">No GHS symbols detected</p>
-            <p className="text-sm text-steel mt-1">
+            <p className="text-sm text-muted mt-1">
               Try getting closer to the label and make sure there's enough light.
             </p>
           </div>
@@ -51,10 +51,10 @@ export default function HazardResultCard({
   return (
     <div className="max-w-md mx-auto mt-6 space-y-4">
       {hazards.map((h) => (
-        <Card key={h.class} className="border-l-2 border-l-corrosive">
+        <Card key={h.class} className="border-l-2 border-l-danger">
           <CardContent className="pt-5">
             <p className="font-display font-bold">{h.label}</p>
-            <p className="text-sm text-steel mt-1">{h.plain_meaning}</p>
+            <p className="text-sm text-muted mt-1">{h.plain_meaning}</p>
             <ul className="mt-3 space-y-1.5">
               {h.safety_tips.map((tip, i) => (
                 <li key={i} className="text-sm flex gap-2">
@@ -70,7 +70,7 @@ export default function HazardResultCard({
       {ocrText && (
         <Card>
           <CardContent className="pt-5">
-            <p className="text-xs text-steel uppercase font-display tracking-wide">
+            <p className="text-xs text-muted uppercase font-display tracking-wide">
               Text read from label {lowConfidence && "— low confidence, please check"}
             </p>
             <Textarea

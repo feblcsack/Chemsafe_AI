@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import Link from "next/link";
+import { sileo } from "sileo";
+import AuthShell from "@/components/AuthShell";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -77,72 +80,97 @@ export default function SignupPage() {
       .single();
 
     const finalRole = verifyProfile?.role || role;
+    sileo.success({
+      title: "Account created",
+      description: finalRole === "admin" ? "Your organization is ready. Create your first zone next." : "Scan your zone's QR code to check in.",
+    });
     router.push(finalRole === "admin" ? "/admin/dashboard" : "/worker/dashboard");
   }
 
+  const roles = [
+    { value: "worker" as const, label: "Field worker", hint: "Check into zones and scan labels" },
+    { value: "admin" as const, label: "Supervisor", hint: "Creates a new organization" },
+  ];
+
   return (
-    <main className="min-h-screen flex items-center justify-center px-6">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">Create an account</CardTitle>
-          <CardDescription>Join as a worker or set up your organization.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSignup} className="space-y-3">
-            <div className="flex gap-2 p-1 rounded-lg bg-white/[0.03] border border-white/10">
-              <button
-                type="button"
-                onClick={() => setRole("worker")}
+    <AuthShell
+      title="Create an account"
+      description="Join as a field worker, or set up an organization as a supervisor."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href="/login" className="font-medium text-hazard underline-offset-4 hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSignup} className="space-y-4">
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">I am a</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {roles.map((r) => (
+              <label
+                key={r.value}
                 className={cn(
-                  "flex-1 py-2 rounded-md font-display text-sm font-semibold transition-colors",
-                  role === "worker" ? "bg-hazard text-ink" : "text-steel hover:text-paper"
+                  "flex cursor-pointer flex-col gap-0.5 rounded-[var(--radius-control)] border p-3 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-hazard",
+                  role === r.value ? "border-hazard bg-hazard/10" : "border-line-strong hover:bg-raised"
                 )}
               >
-                Worker
-              </button>
-              <button
-                type="button"
-                onClick={() => setRole("admin")}
-                className={cn(
-                  "flex-1 py-2 rounded-md font-display text-sm font-semibold transition-colors",
-                  role === "admin" ? "bg-hazard text-ink" : "text-steel hover:text-paper"
-                )}
-              >
-                Admin
-              </button>
-            </div>
+                <input
+                  type="radio"
+                  name="role"
+                  value={r.value}
+                  checked={role === r.value}
+                  onChange={() => setRole(r.value)}
+                  className="sr-only"
+                />
+                <span className="text-sm font-semibold">{r.label}</span>
+                <span className="text-xs text-muted">{r.hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
-            <Input
-              type="text"
-              placeholder="Full name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-            <Input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <Input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-            />
+        <Field label="Full name" htmlFor="name">
+          <Input id="name" type="text" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required />
+        </Field>
+        <Field label="Email" htmlFor="email">
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            spellCheck={false}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+        </Field>
+        <Field label="Password" htmlFor="password" hint="At least 6 characters.">
+          <Input
+            id="password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-describedby="password-hint"
+            required
+            minLength={6}
+          />
+        </Field>
 
-            {error && <p className="text-corrosive text-sm">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
 
-            <Button type="submit" disabled={loading} className="w-full">
-              {loading ? <Loader2 className="animate-spin" size={16} /> : "Create account"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </main>
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading && <Loader2 className="animate-spin" size={16} aria-hidden />}
+          {loading ? "Creating account…" : "Create account"}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

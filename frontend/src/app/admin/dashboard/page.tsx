@@ -1,367 +1,228 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { sileo } from "sileo";
 import { createClient } from "@/lib/supabase/client";
 import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { apiJson } from "@/lib/api";
+import { useHash } from "@/lib/useSession";
+import { dailySeries, violationHeat, windowStart, type PpeEventRow } from "@/lib/dashboardStats";
+import { adminSectionFromHash, type AdminSection } from "@/components/shell/WorkspaceShell";
+import AdminOverview, { type Analytics, type WorkerInZone, type Zone } from "@/components/admin/AdminOverview";
 import AdminGHSScanner from "@/components/AdminGHSScanner";
 import AdminLiveMonitoring from "@/components/AdminLiveMonitoring";
 import MonitoringStationSetup from "@/components/MonitoringStationSetup";
 import ZoneQRDisplay from "@/components/ZoneQRDisplay";
 import ErrorBoundary from "@/components/ErrorBoundary";
-import SystemStatus from "@/components/SystemStatus";
-import {
-  Plus,
-  MapPin,
-  ScanLine,
-  Activity,
-  Users,
-  QrCode,
-  Settings,
-  ShieldCheck,
-} from "lucide-react";
 
-interface Zone {
-  id: string;
-  name: string;
-  hazard_types: string[];
-  required_ppe: string[];
-}
-
-interface WorkerInZone {
+interface WorkerZoneRow {
   worker_id: string;
   zone_id: string;
-  worker_name?: string;
+  profiles: { name: string | null } | null;
 }
 
-interface Analytics {
-  total_zones: number;
-  total_scans: number;
-  most_common_hazard: string | null;
-  hazard_breakdown: Record<string, number>;
-  ppe_compliance_rate: number | null;
-  total_violations: number;
-}
+/** Coalesce bursts of realtime events (a device camera logs ~1 event/s). */
+const RELOAD_DEBOUNCE_MS = 2000;
+/** Chart window. */
+const DAYS = 14;
+const EVENT_CAP = 5000;
+/** One violation toast per worker per minute, however many frames report it. */
+const TOAST_COOLDOWN_MS = 60_000;
+
+const SECTION_COPY: Record<Exclude<AdminSection, "overview">, { title: string; description: string }> = {
+  monitoring: { title: "Live monitoring", description: "Who is checked in, what the cameras see, and who needs an alert." },
+  scanner: { title: "Assess hazards", description: "Scan the chemical labels in an area to set up a zone with the right PPE." },
+  qrcodes: { title: "QR codes", description: "Print or display a zone's code at its entrance. Workers scan it to check in." },
+  setup: { title: "Camera setup", description: "Register the cameras that watch each zone for PPE compliance." },
+};
 
 export default function AdminDashboard() {
   const [zones, setZones] = useState<Zone[]>([]);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [activeWorkers, setActiveWorkers] = useState<WorkerInZone[]>([]);
-  const [activeTab, setActiveTab] = useState<"overview" | "scanner" | "monitoring" | "qrcodes" | "setup">("overview");
+  const [events, setEvents] = useState<PpeEventRow[]>([]);
+  const [name, setName] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  // Sections are addressed by #hash, driven from the sidebar (deep-linkable,
+  // and Back returns to the previous section).
+  const section = adminSectionFromHash(useHash());
+  const orgIdRef = useRef<string | null>(null);
+  const zoneIdsRef = useRef<Set<string>>(new Set());
+  const zoneNamesRef = useRef<Map<string, string>>(new Map());
+  const workerNamesRef = useRef<Map<string, string>>(new Map());
+
+  const loadDashboardData = useCallback(async () => {
+    const supabase = createClient();
+    if (!orgIdRef.current) {
+      const ctx = await resolveCurrentUserContext();
+      orgIdRef.current = ctx.orgId;
+      setName(ctx.profile?.name || ctx.user?.email?.split("@")[0] || null);
+    }
+    const orgId = orgIdRef.current;
+    if (!orgId) {
+      setLoaded(true);
+      return;
+    }
+
+    // Analytics does not depend on the zone list: start it in parallel.
+    const analyticsPromise = apiJson<Analytics>(`/admin/analytics/org/${orgId}`).catch(() => null);
+
+    const { data: zoneData } = await supabase.from("zones").select("*").eq("org_id", orgId);
+    const zoneList: Zone[] = zoneData || [];
+    setZones(zoneList);
+    zoneIdsRef.current = new Set(zoneList.map((z) => z.id));
+    zoneNamesRef.current = new Map(zoneList.map((z) => [z.id, z.name]));
+
+    if (zoneList.length > 0) {
+      const ids = zoneList.map((z) => z.id);
+      const [{ data: workerMapData }, { data: eventData }] = await Promise.all([
+        supabase
+          .from("worker_zone_map")
+          .select("worker_id, zone_id, profiles!worker_zone_map_worker_id_fkey (name)")
+          .in("zone_id", ids),
+        supabase
+          .from("ppe_events")
+          .select("zone_id, compliance_status, detected_at")
+          .in("zone_id", ids)
+          .gte("detected_at", windowStart(DAYS))
+          .order("detected_at", { ascending: false })
+          .limit(EVENT_CAP),
+      ]);
+      const workers = ((workerMapData || []) as unknown as WorkerZoneRow[]).map((w) => ({
+        worker_id: w.worker_id,
+        zone_id: w.zone_id,
+        worker_name: w.profiles?.name || `Worker ${w.worker_id.slice(0, 8)}`,
+      }));
+      workerNamesRef.current = new Map(workers.map((w) => [w.worker_id, w.worker_name]));
+      setActiveWorkers(workers);
+      setEvents((eventData || []) as PpeEventRow[]);
+    } else {
+      setActiveWorkers([]);
+      setEvents([]);
+    }
+
+    setAnalytics(await analyticsPromise);
+    setLoaded(true);
+  }, []);
 
   useEffect(() => {
     loadDashboardData();
 
-    // Set up real-time updates for worker assignments
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(loadDashboardData, RELOAD_DEBOUNCE_MS);
+    };
+    const lastToast = new Map<string, number>();
+
     const supabase = createClient();
     const channel = supabase
-      .channel('admin-dashboard')
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'worker_zone_map' },
-        () => loadDashboardData()
-      )
-      .on('postgres_changes',
-        { event: '*', schema: 'public', table: 'ppe_events' },
-        // Per-worker live status is handled by AdminPPEStatusCard; this just
-        // keeps the aggregate stat cards (e.g. total violations) in sync.
-        () => loadDashboardData()
-      )
+      .channel("admin-dashboard")
+      .on("postgres_changes", { event: "*", schema: "public", table: "worker_zone_map" }, scheduleReload)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "ppe_events" }, (payload) => {
+        scheduleReload();
+        const e = payload.new as { worker_id?: string; zone_id?: string; compliance_status?: string };
+        // Realtime is not org-filtered: only react to this org's zones.
+        if (e.compliance_status !== "violation" || !e.zone_id || !zoneIdsRef.current.has(e.zone_id)) return;
+        const key = e.worker_id ?? e.zone_id;
+        const now = Date.now();
+        if (now - (lastToast.get(key) ?? 0) < TOAST_COOLDOWN_MS) return;
+        lastToast.set(key, now);
+        const who = (e.worker_id && workerNamesRef.current.get(e.worker_id)) || "A worker";
+        const zone = zoneNamesRef.current.get(e.zone_id) ?? "a zone";
+        sileo.warning({
+          title: `PPE violation · ${who}`,
+          description: `Required PPE not detected in ${zone}.`,
+          duration: 8000,
+          button: { title: "Open live view", onClick: () => { window.location.hash = "monitoring"; } },
+        });
+      })
       .subscribe();
 
     return () => {
+      if (timer) clearTimeout(timer);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [loadDashboardData]);
 
-  async function loadDashboardData() {
-    const supabase = createClient();
-    const context = await resolveCurrentUserContext();
-    if (!context.orgId) return;
-
-    // Load zones
-    const { data: zoneData } = await supabase
-      .from("zones")
-      .select("*")
-      .eq("org_id", context.orgId);
-    setZones(zoneData || []);
-
-    // Load active workers with their names
-    const { data: workerMapData } = await supabase
-      .from("worker_zone_map")
-      .select(`
-        worker_id, 
-        zone_id,
-        profiles!worker_zone_map_worker_id_fkey (name)
-      `)
-      .in("zone_id", (zoneData || []).map((z) => z.id));
-
-    const workersWithNames = (workerMapData || []).map((w: any) => ({
-      worker_id: w.worker_id,
-      zone_id: w.zone_id,
-      worker_name: w.profiles?.name || `Worker ${w.worker_id.slice(0, 8)}`
-    }));
-    setActiveWorkers(workersWithNames);
-
-    // Load analytics
-    try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/analytics/org/${context.orgId}`);
-      if (res.ok) {
-        setAnalytics(await res.json());
-      }
-    } catch {
-      setAnalytics(null);
-    }
+  function refresh() {
+    sileo.promise(loadDashboardData(), {
+      loading: { title: "Refreshing overview" },
+      success: { title: "Overview is up to date" },
+      error: { title: "Couldn't refresh", description: "Check your connection and try again." },
+    });
   }
 
-  const tabs = [
-    { id: "overview", label: "Overview", icon: Activity },
-    { id: "scanner", label: "Assess hazards", icon: ScanLine },
-    { id: "qrcodes", label: "QR codes", icon: QrCode },
-    { id: "setup", label: "Camera setup", icon: Settings },
-    { id: "monitoring", label: "Live monitoring", icon: Users },
-  ] as const;
+  const copy = section === "overview" ? null : SECTION_COPY[section];
 
   return (
-    <main className="min-h-screen bg-ink text-paper">
-      {/* top bar — dense, functional, no decoration */}
-      <div className="border-b border-white/10 bg-ink/95 sticky top-0 z-20 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded border border-white/15 flex items-center justify-center">
-              <ShieldCheck size={16} className="text-hazard" />
-            </div>
-            <div>
-              <h1 className="font-display text-base font-bold leading-none">Admin Control Center</h1>
-              <p className="text-steel text-xs mt-1">Workplace safety management and monitoring</p>
-            </div>
-          </div>
-          <Link href="/admin/zones/new">
-            <Button size="sm">
-              <Plus size={14} /> New zone
-            </Button>
-          </Link>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="max-w-6xl mx-auto px-6 flex gap-1 -mb-px overflow-x-auto">
-          {tabs.map(tab => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium transition-colors border-b-2 whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? "border-hazard text-paper"
-                    : "border-transparent text-steel hover:text-paper"
-                }`}
-              >
-                <Icon size={14} />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        {/* Tab Content */}
-        {activeTab === "overview" && (
-          <div className="space-y-8">
-            {/* Analytics Cards — dense data-grid, monospace numerals */}
-            {analytics && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <StatCard label="Work zones" value={analytics.total_zones} />
-                <StatCard label="Active workers" value={activeWorkers.length} />
-                <StatCard
-                  label="Total assessments"
-                  value={analytics.total_scans}
-                  sublabel="GHS scans by admins"
-                />
-                <StatCard
-                  label="PPE violations"
-                  value={analytics.total_violations}
-                  sublabel="Incidents (compliant → violation)"
-                />
-                <StatCard
-                  label="Most common hazard"
-                  value={analytics.most_common_hazard?.replace("GHS_Symbol_", "") || "—"}
-                  isText
-                />
-              </div>
-            )}
-
-            {/* Work Zones */}
-            <div>
-              <SectionHeader icon={MapPin} title="Work zones" count={zones.length} />
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {zones.map((z) => {
-                  const workerCount = activeWorkers.filter(w => w.zone_id === z.id).length;
-                  return (
-                    <Card key={z.id} className="bg-white/[0.02] border-white/10">
-                      <CardContent className="pt-4 pb-4">
-                        <div className="flex items-start justify-between mb-2">
-                          <p className="font-display font-semibold text-sm">{z.name}</p>
-                          <span className={`inline-flex items-center gap-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded ${
-                            workerCount > 0 ? "bg-safe/15 text-safe" : "bg-white/5 text-steel"
-                          }`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${workerCount > 0 ? "bg-safe" : "bg-steel"}`} />
-                            {workerCount} active
-                          </span>
-                        </div>
-                        <dl className="text-xs space-y-1 text-steel">
-                          <div className="flex gap-1">
-                            <dt className="font-medium text-steel/80 flex-shrink-0">PPE:</dt>
-                            <dd className="truncate">{z.required_ppe.length > 0 ? z.required_ppe.join(", ") : "None specified"}</dd>
-                          </div>
-                          <div className="flex gap-1">
-                            <dt className="font-medium text-steel/80 flex-shrink-0">Hazards:</dt>
-                            <dd className="truncate">
-                              {z.hazard_types.length > 0
-                                ? z.hazard_types.map(h => h.replace("GHS_Symbol_", "")).join(", ")
-                                : "None detected"}
-                            </dd>
-                          </div>
-                        </dl>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-                {zones.length === 0 && (
-                  <Card className="col-span-full bg-white/[0.02] border-white/10 border-dashed">
-                    <CardContent className="pt-6 pb-6 text-center text-steel text-sm">
-                      <p>No zones created yet.</p>
-                      <p className="text-xs mt-1">Use the "Assess Hazards" tab to scan products and create your first zone.</p>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-            </div>
-
-            {/* System Status */}
-            <div>
-              <SectionHeader icon={Activity} title="System health" />
-              <ErrorBoundary>
-                <SystemStatus />
-              </ErrorBoundary>
-            </div>
-          </div>
-        )}
-
-        {activeTab === "scanner" && (
-          <div>
-            <SectionHeader icon={ScanLine} title="Workplace hazard assessment" />
-            <ErrorBoundary>
-              <AdminGHSScanner />
-            </ErrorBoundary>
-          </div>
-        )}
-
-        {activeTab === "qrcodes" && (
-          <div>
-            <SectionHeader icon={QrCode} title="Zone QR codes" />
-            <p className="text-steel text-sm mb-6 -mt-3">
-              Download, print, or display QR codes for workers to scan and check into zones.
-            </p>
-
-            <ErrorBoundary>
-              {zones.length === 0 ? (
-                <Card className="bg-white/[0.02] border-white/10 border-dashed">
-                  <CardContent className="pt-6 pb-6 text-center">
-                    <QrCode size={28} className="mx-auto mb-3 text-steel" strokeWidth={1.5} />
-                    <p className="text-steel text-sm">No zones created yet.</p>
-                    <p className="text-xs text-steel mt-1">
-                      Create zones using the "Assess Hazards" tab first.
-                    </p>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {zones.map((zone) => (
-                    <ZoneQRDisplay
-                      key={zone.id}
-                      zoneId={zone.id}
-                      zoneName={zone.name}
-                      requiredPpe={zone.required_ppe}
-                      hazardTypes={zone.hazard_types}
-                    />
-                  ))}
-                </div>
-              )}
-            </ErrorBoundary>
-          </div>
-        )}
-
-        {activeTab === "setup" && (
-          <div>
-            <SectionHeader icon={Settings} title="Camera setup and configuration" />
-            <p className="text-steel text-sm mb-6 -mt-3">
-              Configure external cameras for automated PPE monitoring in your work zones.
-            </p>
-            <ErrorBoundary>
-              <MonitoringStationSetup />
-            </ErrorBoundary>
-          </div>
-        )}
-
-        {activeTab === "monitoring" && (
-          <div>
-            <SectionHeader icon={Users} title="Live worker monitoring and alerts" />
-            <p className="text-xs text-steel mb-6 -mt-3">
-              Monitor worker safety via external cameras and send real-time alerts. Workers receive notifications on their devices.
-            </p>
-            <ErrorBoundary>
-              <AdminLiveMonitoring />
-            </ErrorBoundary>
-          </div>
-        )}
-      </div>
-    </main>
-  );
-}
-
-function SectionHeader({
-  icon: Icon,
-  title,
-  count,
-}: {
-  icon: React.ComponentType<{ size?: number; className?: string }>;
-  title: string;
-  count?: number;
-}) {
-  return (
-    <div className="flex items-center gap-2 mb-4">
-      <Icon size={14} className="text-hazard" />
-      <h2 className="font-display font-semibold text-sm">{title}</h2>
-      {typeof count === "number" && (
-        <span className="text-steel text-xs tabular-nums">({count})</span>
+    <main className="px-3 pb-10 pt-3 sm:px-4 md:px-2 md:pt-2">
+      {copy && (
+        <header className="mb-5 px-1 pt-2">
+          <h1 className="text-3xl font-semibold sm:text-[2.1rem]">{copy.title}</h1>
+          <p className="mt-1 max-w-2xl text-muted">{copy.description}</p>
+        </header>
       )}
-    </div>
-  );
-}
 
-function StatCard({
-  label,
-  value,
-  sublabel,
-  isText = false,
-}: {
-  label: string;
-  value: string | number;
-  sublabel?: string;
-  isText?: boolean;
-}) {
-  return (
-    <Card className="bg-white/[0.02] border-white/10">
-      <CardContent className="pt-4 pb-4">
-        <p className={`font-display font-bold tabular-nums ${isText ? "text-sm truncate" : "text-2xl"}`}>
-          {value}
-        </p>
-        <p className="text-[11px] text-steel mt-1">{label}</p>
-        {sublabel && <p className="text-[10px] text-steel/60 mt-0.5">{sublabel}</p>}
-      </CardContent>
-    </Card>
+      {section === "overview" && (
+        <AdminOverview
+          name={name}
+          loaded={loaded}
+          zones={zones}
+          activeWorkers={activeWorkers}
+          analytics={analytics}
+          trend={dailySeries(events, DAYS)}
+          heat={violationHeat(events, zones, DAYS)}
+          eventsCapped={events.length >= EVENT_CAP}
+          days={DAYS}
+          onRefresh={refresh}
+        />
+      )}
+
+      {section === "scanner" && (
+        <div className="glass rounded-[24px] p-4 sm:p-6">
+          <ErrorBoundary>
+            <AdminGHSScanner />
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {section === "qrcodes" && (
+        <ErrorBoundary>
+          {zones.length === 0 ? (
+            <p className="glass rounded-[24px] p-10 text-center text-muted">
+              No zones yet. Create one from <a href="#scanner" className="font-medium text-fg underline">Assess hazards</a> or{" "}
+              <a href="/admin/zones/new" className="font-medium text-fg underline">New zone</a>.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {zones.map((zone) => (
+                <ZoneQRDisplay
+                  key={zone.id}
+                  zoneId={zone.id}
+                  zoneName={zone.name}
+                  requiredPpe={zone.required_ppe}
+                  hazardTypes={zone.hazard_types}
+                />
+              ))}
+            </div>
+          )}
+        </ErrorBoundary>
+      )}
+
+      {section === "setup" && (
+        <div className="glass rounded-[24px] p-4 sm:p-6">
+          <ErrorBoundary>
+            <MonitoringStationSetup />
+          </ErrorBoundary>
+        </div>
+      )}
+
+      {section === "monitoring" && (
+        <ErrorBoundary>
+          <AdminLiveMonitoring />
+        </ErrorBoundary>
+      )}
+    </main>
   );
 }

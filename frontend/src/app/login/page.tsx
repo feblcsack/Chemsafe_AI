@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import AuthShell from "@/components/AuthShell";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
+import { sileo } from "sileo";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -16,7 +18,6 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-// pancing vercel
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -40,50 +41,72 @@ export default function LoginPage() {
       return;
     }
 
+    const first = context.profile?.name?.split(" ")[0];
+    sileo.success({
+      title: first ? `Welcome back, ${first}` : "Welcome back",
+      description: context.role === "admin" ? "Opening your safety overview." : "Opening your shift dashboard.",
+    });
+
     // Ensure proper role-based redirection
     const targetRoute = context.role === "admin" ? "/admin/dashboard" : "/worker/dashboard";
     router.push(targetRoute);
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-6">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">Welcome back</CardTitle>
-          <CardDescription>Sign in to your workplace safety account.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleLogin} className="space-y-3">
-            <Input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <Input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+    <AuthShell
+      title="Sign in"
+      description="Workplace accounts for supervisors and field workers."
+      footer={
+        <>
+          No account yet?{" "}
+          <Link href="/signup" className="font-medium text-hazard underline-offset-4 hover:underline">
+            Create one
+          </Link>
+          . Scanning a label at home needs no account:{" "}
+          <Link href="/scan" className="font-medium text-fg underline-offset-4 hover:underline">
+            open the scanner
+          </Link>
+          .
+        </>
+      }
+    >
+      <form onSubmit={handleLogin} className="space-y-4">
+        <Field label="Email" htmlFor="email">
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            spellCheck={false}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={!!error}
+            required
+          />
+        </Field>
+        <Field label="Password" htmlFor="password">
+          <Input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={!!error}
+            required
+          />
+        </Field>
 
-            {error && <p className="text-corrosive text-sm">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
 
-            <Button type="submit" disabled={loading} className="w-full">
-              {loading ? <Loader2 className="animate-spin" size={16} /> : "Sign in"}
-            </Button>
-
-            <p className="text-center text-sm text-steel pt-1">
-              Don&apos;t have an account?{" "}
-              <Link href="/signup" className="text-hazard hover:underline">
-                Sign up
-              </Link>
-            </p>
-          </form>
-        </CardContent>
-      </Card>
-    </main>
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading && <Loader2 className="animate-spin" size={16} aria-hidden />}
+          {loading ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

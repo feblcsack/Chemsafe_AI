@@ -1,362 +1,353 @@
 """
 IP Camera PPE Monitoring Service
 
-Continuously pulls frames from monitoring station cameras,
-runs PPE detection, and logs compliance events.
+Continuously pulls frames from monitoring station cameras, runs PPE
+detection, and logs compliance events. Every control endpoint is scoped to
+the caller's organization: an admin can only start, stop, restart or view
+the stations whose zone belongs to their org.
 """
-from fastapi import APIRouter, BackgroundTasks, HTTPException, File, UploadFile, Form
-from fastapi.responses import StreamingResponse
 import asyncio
+import json
+import logging
 import os
 import time
+from datetime import datetime
+from typing import Dict, List, Optional
+
 import cv2
 import numpy as np
-from typing import Dict, Optional, List
-from datetime import datetime, timedelta
-import logging
-import json
-from supabase import create_client, Client
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
+                     HTTPException, Query, UploadFile)
+from fastapi.responses import StreamingResponse
 
+from auth import AuthedUser, require_admin, require_user, user_from_token
+from db import require_db, supabase
 from ppe_engine import ppe_engine
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-    if SUPABASE_URL and SUPABASE_SERVICE_KEY
-    else None
-)
-
-# Global state for active camera monitors
+# station_id -> monitor info dict. The running task holds a reference to its
+# own dict and stops as soon as the registry no longer points at it, so a
+# restart can never leave two loops running for one station.
 _active_monitors: Dict[str, dict] = {}
-_monitor_task: Optional[asyncio.Task] = None
 
-# Configuration
-FRAME_INTERVAL_S = float(os.getenv("CAMERA_FRAME_INTERVAL_S", "2.0"))  # Check every 2 seconds
-COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "1.2"))  # Faster detection: ~1.2 seconds
+COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "1.2"))
+JPEG_ENCODE_QUALITY = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))
+DETECTION_CONFIDENCE = 0.4
+MAX_FRAME_BYTES = int(os.getenv("MAX_FRAME_BYTES", str(5 * 1024 * 1024)))
+
+VIOLATION_DEBOUNCE_WINDOW = 3
+VIOLATION_DEBOUNCE_MIN_HITS = 2
+
+_STATION_CACHE_TTL_S = 60.0
+_station_cache: Dict[str, tuple[float, dict]] = {}
 
 
 class CameraStreamReader:
     """Handles reading frames from IP camera streams (MJPEG/RTSP)"""
-    
+
     def __init__(self, camera_url: str):
         self.camera_url = camera_url
         self.cap: Optional[cv2.VideoCapture] = None
-        self.last_frame = None
-        self.last_frame_time = 0
-        
+
     def connect(self) -> bool:
-        """Connect to camera stream"""
         try:
             self.cap = cv2.VideoCapture(self.camera_url)
             if not self.cap.isOpened():
-                logger.error(f"Failed to open camera: {self.camera_url}")
+                logger.error("Failed to open camera stream")
+                self.cap = None
                 return False
-            logger.info(f"Connected to camera: {self.camera_url}")
             return True
         except Exception as e:
-            logger.error(f"Error connecting to camera {self.camera_url}: {e}")
+            logger.error("Error connecting to camera: %s", e)
             return False
-    
-    def read_frame(self) -> Optional[np.ndarray]:
-        """Read a frame from the camera"""
+
+    def read_jpeg(self) -> Optional[bytes]:
+        """Read one frame and JPEG-encode it. Both are blocking, so the
+        monitor loop runs this whole method in a worker thread."""
         if not self.cap or not self.cap.isOpened():
             if not self.connect():
                 return None
-        
         try:
             ret, frame = self.cap.read()
-            if ret:
-                self.last_frame = frame
-                self.last_frame_time = time.time()
-                return frame
-            else:
-                logger.warning(f"Failed to read frame from {self.camera_url}")
-                # Try to reconnect
-                self.disconnect()
+            if not ret:
+                self.disconnect()  # reconnect on the next read
                 return None
+            ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_ENCODE_QUALITY])
+            return buffer.tobytes() if ok else None
         except Exception as e:
-            logger.error(f"Error reading frame: {e}")
+            logger.error("Error reading frame: %s", e)
             self.disconnect()
             return None
-    
+
     def disconnect(self):
-        """Disconnect from camera"""
         if self.cap:
             self.cap.release()
             self.cap = None
 
 
-async def monitor_camera_station(station_id: str, camera_url: str, zone_id: str):
-    """
-    Background task to continuously monitor a camera station.
-    Runs PPE detection on frames and logs violations.
-    """
-    logger.info(f"Starting camera monitor for station {station_id}")
-    
-    reader = CameraStreamReader(camera_url)
-    last_compliance_check = 0
-    last_compliance_status: Optional[dict] = None
-    # Debounce buffer: hold the last few raw detection cycles per violation
-    # class and only report/log a violation once it shows up in a majority
-    # of them. This is what actually fixes "text says gloves violation but
-    # there's no box" for the common case — a single frame where the model
-    # briefly fails to detect "Gloves" (motion blur, low quant-model
-    # confidence, hand partly out of frame) no longer flips the status.
-    VIOLATION_DEBOUNCE_WINDOW = 3
-    VIOLATION_DEBOUNCE_MIN_HITS = 2
-    recent_violation_sets: list[set] = []
-    
-    # Get zone requirements
-    zone_required_ppe = []
-    if supabase:
-        try:
-            zone_result = supabase.table("zones").select("required_ppe").eq("id", zone_id).single().execute()
-            if zone_result.data:
-                zone_required_ppe = zone_result.data.get("required_ppe", [])
-                logger.info(f"Zone {zone_id} requires PPE: {zone_required_ppe}")
-        except Exception as e:
-            logger.error(f"Failed to fetch zone requirements: {e}")
-    
-    try:
-        while station_id in _active_monitors:
-            frame = await asyncio.to_thread(reader.read_frame)
-            
-            if frame is None:
-                await asyncio.sleep(1)  # Wait before retry
-                continue
-            
-            now = time.time()
+# ── Database helpers (sync; always called via asyncio.to_thread) ─────────────
 
-            # Publish every captured frame for the MJPEG viewer immediately —
-            # this must NOT wait on the detection cadence below. Encoding a
-            # frame is cheap (~1-3ms); running the model on it is what's
-            # expensive, so only that part gets throttled.
-            encode_quality = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))  # 75 is good balance
-            _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, encode_quality])
-            frame_bytes = buffer.tobytes()
-            _active_monitors[station_id]['last_frame_bytes'] = frame_bytes
-            _active_monitors[station_id]['last_frame_time'] = now
-
-            # Only run the (expensive) PPE model at the configured interval
-            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
-                await asyncio.sleep(0.03)  # ~30fps cap on frame publishing, not detection
-                continue
-
-            last_compliance_check = now
-
-            # Run PPE detection
-            result = await asyncio.to_thread(
-                ppe_engine.detect, 
-                frame_bytes, 
-                0.4,  # confidence threshold
-                zone_required_ppe
-            )
-            
-            # Debounce: only trust a violation once it appears in a majority
-            # of the last few detection cycles.
-            recent_violation_sets.append(set(result['violations']))
-            if len(recent_violation_sets) > VIOLATION_DEBOUNCE_WINDOW:
-                recent_violation_sets.pop(0)
-            vote_counts: Dict[str, int] = {}
-            for vset in recent_violation_sets:
-                for v in vset:
-                    vote_counts[v] = vote_counts.get(v, 0) + 1
-            debounced_violations = [
-                v for v, hits in vote_counts.items() if hits >= VIOLATION_DEBOUNCE_MIN_HITS
-            ]
-            result['violations'] = debounced_violations
-            result['compliant'] = len(debounced_violations) == 0
-
-            # Store latest detection result
-            _active_monitors[station_id]['last_detection'] = {
-                'timestamp': datetime.now().isoformat(),
-                'compliant': result['compliant'],
-                'violations': result['violations'],
-                'detections': result['detections'],
-                'inference_ms': result['inference_ms']
-            }
-            
-            logger.info(f"Station {station_id}: PPE={'✅ Compliant' if result['compliant'] else '❌ Violations'} - {result['violations']}")
-            
-            # Get workers in this zone for logging
-            workers_in_zone = []
-            if supabase:
-                try:
-                    workers_result = supabase.table("worker_zone_map").select("worker_id").eq("zone_id", zone_id).execute()
-                    if workers_result.data:
-                        workers_in_zone = [w['worker_id'] for w in workers_result.data]
-                except Exception as e:
-                    logger.error(f"Failed to fetch workers in zone: {e}")
-            
-            # Log compliance events on state change or for each worker
-            if result['compliant'] != (last_compliance_status.get('compliant') if last_compliance_status else None):
-                status = "compliant" if result['compliant'] else "violation"
-                
-                # Log for each worker in zone
-                if supabase and workers_in_zone:
-                    for worker_id in workers_in_zone:
-                        try:
-                            supabase.table("ppe_events").insert({
-                                "worker_id": worker_id,
-                                "zone_id": zone_id,
-                                "detected_ppe": result['detections'],
-                                "compliance_status": status,
-                                "camera_station_id": station_id
-                            }).execute()
-                            logger.info(f"Logged PPE event for worker {worker_id[:8]}: {status}")
-                        except Exception as e:
-                            logger.error(f"Failed to log PPE event: {e}")
-                
-                last_compliance_status = result.copy()
-            
-            # No additional sleep - COMPLIANCE_CHECK_INTERVAL_S is the only throttle
-            
-    except asyncio.CancelledError:
-        logger.info(f"Camera monitor for station {station_id} cancelled")
-    except Exception as e:
-        logger.error(f"Error in camera monitor {station_id}: {e}")
-    finally:
-        reader.disconnect()
-        logger.info(f"Camera monitor for station {station_id} stopped")
+def _org_stations(org_id: str, active_only: bool = True) -> list[dict]:
+    q = (
+        supabase.table("monitoring_stations")
+        .select("id, station_name, camera_url, zone_id, status, zones!inner(org_id)")
+        .eq("zones.org_id", org_id)
+    )
+    if active_only:
+        q = q.eq("status", "active")
+    return q.execute().data or []
 
 
-@router.post("/start-monitoring")
-async def start_monitoring(background_tasks: BackgroundTasks):
-    """
-    Start monitoring all active camera stations.
-    Fetches stations from database and spawns monitor tasks.
-    """
-    if not supabase:
-        raise HTTPException(status_code=500, detail="Supabase not configured")
-    
-    try:
-        # Get all active monitoring stations
-        result = supabase.table("monitoring_stations").select("*").eq("status", "active").execute()
-        
-        if not result.data:
-            return {"message": "No active monitoring stations found", "count": 0}
-        
-        stations = result.data
-        started = []
-        
-        for station in stations:
-            station_id = station['id']
-            camera_url = station.get('camera_url')
-            zone_id = station.get('zone_id')
-            
-            if not camera_url or not zone_id:
-                logger.warning(f"Station {station_id} missing camera_url or zone_id")
-                continue
-            
-            # Skip if already monitoring
-            if station_id in _active_monitors:
-                logger.info(f"Station {station_id} already being monitored")
-                continue
-            
-            # Store monitor info
-            _active_monitors[station_id] = {
-                'station_name': station['station_name'],
-                'camera_url': camera_url,
-                'zone_id': zone_id,
-                'started_at': datetime.now().isoformat(),
-                'last_detection': None,
-                'last_frame_bytes': None,  # For MJPEG streaming
-                'last_frame_time': 0,  # Track frame timing
-            }
-            
-            # Start monitor task
-            task = asyncio.create_task(monitor_camera_station(station_id, camera_url, zone_id))
-            _active_monitors[station_id]['task'] = task
-            
-            started.append(station_id)
-            logger.info(f"Started monitoring station: {station['station_name']}")
-        
-        return {
-            "message": "Monitoring started",
-            "stations": started,
-            "count": len(started)
-        }
-        
-    except Exception as e:
-        logger.error(f"Failed to start monitoring: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+def _station_with_org(station_id: str) -> Optional[dict]:
+    now = time.monotonic()
+    hit = _station_cache.get(station_id)
+    if hit and hit[0] > now:
+        return hit[1]
+    rows = (
+        supabase.table("monitoring_stations")
+        .select("id, station_name, camera_url, zone_id, status, zones(org_id)")
+        .eq("id", station_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if not rows:
+        return None
+    station = rows[0]
+    station["org_id"] = (station.get("zones") or {}).get("org_id")
+    _station_cache[station_id] = (now + _STATION_CACHE_TTL_S, station)
+    return station
 
 
-@router.post("/stop-monitoring")
-async def stop_monitoring():
-    """Stop all camera monitoring tasks"""
-    stopped = []
-    
-    for station_id, monitor_info in list(_active_monitors.items()):
-        task = monitor_info.get('task')
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        stopped.append(station_id)
-        del _active_monitors[station_id]
-    
-    return {
-        "message": "Monitoring stopped",
-        "stations": stopped,
-        "count": len(stopped)
-    }
-
-
-@router.get("/monitoring-status")
-async def get_monitoring_status():
-    """Get status of all active monitors"""
-    status = {}
-    
-    for station_id, monitor_info in _active_monitors.items():
-        task = monitor_info.get('task')
-        status[station_id] = {
-            'station_name': monitor_info['station_name'],
-            'started_at': monitor_info['started_at'],
-            'is_running': task and not task.done() if task else False,
-            'last_detection': monitor_info.get('last_detection')
-        }
-    
-    return {
-        "active_monitors": len(_active_monitors),
-        "monitors": status
-    }
+def _zone_required_ppe(zone_id: str) -> list[str]:
+    rows = supabase.table("zones").select("required_ppe").eq("id", zone_id).limit(1).execute().data
+    return (rows[0].get("required_ppe") or []) if rows else []
 
 
 def _log_ppe_events(zone_id: str, station_id: str, status: str, detections: list):
-    """
-    Runs after the response is already sent (see BackgroundTasks below).
-    Fetches workers in the zone and writes their ppe_events rows in a single
-    batch insert instead of one `await`-ed insert per worker — with 5-10
-    workers in a zone that was 5-10 sequential DB round-trips blocking the
-    detection response back to the browser for no reason (the browser only
-    needs the detection result, not confirmation the log write finished).
-    """
+    """One batched insert of a ppe_events row per worker checked into the zone."""
     if not supabase:
         return
     try:
-        workers_result = supabase.table("worker_zone_map").select("worker_id").eq("zone_id", zone_id).execute()
-        if not workers_result.data:
+        workers = supabase.table("worker_zone_map").select("worker_id").eq("zone_id", zone_id).execute().data
+        if not workers:
             return
         rows = [
             {
-                "worker_id": worker_row["worker_id"],
+                "worker_id": w["worker_id"],
                 "zone_id": zone_id,
                 "detected_ppe": detections,
                 "compliance_status": status,
                 "camera_station_id": station_id,
             }
-            for worker_row in workers_result.data
+            for w in workers
         ]
         supabase.table("ppe_events").insert(rows).execute()
     except Exception as e:
-        logger.error(f"Failed to log PPE events for zone {zone_id}: {e}")
+        logger.error("Failed to log PPE events for zone %s: %s", zone_id, e)
+
+
+# ── Monitor loop ─────────────────────────────────────────────────────────────
+
+async def monitor_camera_station(station_id: str, info: dict):
+    camera_url, zone_id = info["camera_url"], info["zone_id"]
+    logger.info("Starting camera monitor for station %s", station_id)
+
+    reader = CameraStreamReader(camera_url)
+    last_compliance_check = 0.0
+    last_compliant: Optional[bool] = None
+    # Only trust a violation once it shows up in a majority of the last few
+    # detection cycles, so one frame where the model briefly misses "Gloves"
+    # (motion blur, hand out of frame) doesn't flip the status.
+    recent_violation_sets: list[set] = []
+
+    zone_required_ppe: list[str] = []
+    if supabase:
+        try:
+            zone_required_ppe = await asyncio.to_thread(_zone_required_ppe, zone_id)
+        except Exception as e:
+            logger.error("Failed to fetch zone requirements: %s", e)
+
+    try:
+        while _active_monitors.get(station_id) is info:
+            frame_bytes = await asyncio.to_thread(reader.read_jpeg)
+            if frame_bytes is None:
+                await asyncio.sleep(1)
+                continue
+
+            now = time.time()
+            # Publish every frame to MJPEG viewers right away; only the
+            # (expensive) model run below is throttled.
+            info["last_frame_bytes"] = frame_bytes
+            info["last_frame_time"] = now
+
+            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
+                await asyncio.sleep(0.03)
+                continue
+            last_compliance_check = now
+
+            result = await asyncio.to_thread(
+                ppe_engine.detect, frame_bytes, DETECTION_CONFIDENCE, zone_required_ppe
+            )
+
+            recent_violation_sets.append(set(result["violations"]))
+            if len(recent_violation_sets) > VIOLATION_DEBOUNCE_WINDOW:
+                recent_violation_sets.pop(0)
+            votes: Dict[str, int] = {}
+            for vset in recent_violation_sets:
+                for v in vset:
+                    votes[v] = votes.get(v, 0) + 1
+            violations = [v for v, hits in votes.items() if hits >= VIOLATION_DEBOUNCE_MIN_HITS]
+            compliant = len(violations) == 0
+
+            info["last_detection"] = {
+                "timestamp": datetime.now().isoformat(),
+                "compliant": compliant,
+                "violations": violations,
+                "detections": result["detections"],
+                "inference_ms": result["inference_ms"],
+            }
+
+            # Log only on a compliant <-> violation transition. The worker
+            # lookup used to run on every cycle (~1/s) even when nothing was
+            # written; it now happens only when a row is actually logged.
+            if compliant != last_compliant:
+                last_compliant = compliant
+                if supabase:
+                    await asyncio.to_thread(
+                        _log_ppe_events, zone_id, station_id,
+                        "compliant" if compliant else "violation", result["detections"],
+                    )
+
+    except asyncio.CancelledError:
+        logger.info("Camera monitor for station %s cancelled", station_id)
+    except Exception as e:
+        logger.error("Error in camera monitor %s: %s", station_id, e)
+    finally:
+        await asyncio.to_thread(reader.disconnect)
+        if _active_monitors.get(station_id) is info:
+            del _active_monitors[station_id]
+        logger.info("Camera monitor for station %s stopped", station_id)
+
+
+def _start_monitor(station: dict, org_id: str) -> bool:
+    station_id = station["id"]
+    if not station.get("camera_url") or not station.get("zone_id"):
+        return False  # device-camera stations stream from the browser instead
+    if station_id in _active_monitors:
+        return False
+    info = {
+        "station_name": station.get("station_name"),
+        "camera_url": station["camera_url"],
+        "zone_id": station["zone_id"],
+        "org_id": org_id,
+        "started_at": datetime.now().isoformat(),
+        "last_detection": None,
+        "last_frame_bytes": None,
+        "last_frame_time": 0,
+    }
+    _active_monitors[station_id] = info
+    info["task"] = asyncio.create_task(monitor_camera_station(station_id, info))
+    return True
+
+
+async def _stop_monitor(station_id: str) -> bool:
+    info = _active_monitors.pop(station_id, None)
+    if not info:
+        return False
+    task = info.get("task")
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    return True
+
+
+async def stop_all_monitors():
+    """Called on app shutdown so camera handles are released cleanly."""
+    for station_id in list(_active_monitors):
+        await _stop_monitor(station_id)
+
+
+def _monitor_for(station_id: str, user: AuthedUser) -> dict:
+    info = _active_monitors.get(station_id)
+    if not info or info.get("org_id") != user.org_id:
+        raise HTTPException(status_code=404, detail="Station not being monitored")
+    return info
+
+
+# ── Control endpoints ────────────────────────────────────────────────────────
+
+@router.post("/start-monitoring")
+async def start_monitoring(admin: AuthedUser = Depends(require_admin)):
+    """Start monitoring the active stations of the caller's organization."""
+    require_db()
+    try:
+        stations = await asyncio.to_thread(_org_stations, admin.org_id)
+    except Exception as e:
+        logger.error("Failed to load stations: %s", e)
+        raise HTTPException(status_code=500, detail="Could not load monitoring stations")
+
+    started = [s["id"] for s in stations if _start_monitor(s, admin.org_id)]
+    return {
+        "message": "Monitoring started" if started else "No new stations to monitor",
+        "stations": started,
+        "count": len(started),
+    }
+
+
+@router.post("/stop-monitoring")
+async def stop_monitoring(admin: AuthedUser = Depends(require_admin)):
+    """Stop the caller's organization's camera monitors."""
+    stopped = []
+    for station_id, info in list(_active_monitors.items()):
+        if info.get("org_id") == admin.org_id and await _stop_monitor(station_id):
+            stopped.append(station_id)
+    return {"message": "Monitoring stopped", "stations": stopped, "count": len(stopped)}
+
+
+@router.post("/restart-station/{station_id}")
+async def restart_station(station_id: str, admin: AuthedUser = Depends(require_admin)):
+    """
+    Re-read one station from the database after it was created, edited or
+    toggled. Monitors cache camera_url in memory, so without this an edited
+    URL would only be picked up after a full stop/start. The station is
+    (re)started only while monitoring is on for the org and the station is
+    active with an IP camera URL; otherwise it is just stopped.
+    """
+    require_db()
+    _station_cache.pop(station_id, None)
+    station = await asyncio.to_thread(_station_with_org, station_id)
+    if not station or station.get("org_id") != admin.org_id:
+        raise HTTPException(status_code=404, detail="Station not found")
+
+    was_running = await _stop_monitor(station_id)
+    org_monitoring = was_running or any(
+        i.get("org_id") == admin.org_id for i in _active_monitors.values()
+    )
+    started = False
+    if org_monitoring and station.get("status") == "active":
+        started = _start_monitor(station, admin.org_id)
+    return {"station_id": station_id, "restarted": started}
+
+
+@router.get("/monitoring-status")
+async def get_monitoring_status(admin: AuthedUser = Depends(require_admin)):
+    monitors = {
+        station_id: {
+            "station_name": info["station_name"],
+            "started_at": info["started_at"],
+            "is_running": bool(info.get("task") and not info["task"].done()),
+            "last_detection": info.get("last_detection"),
+        }
+        for station_id, info in _active_monitors.items()
+        if info.get("org_id") == admin.org_id
+    }
+    return {"active_monitors": len(monitors), "monitors": monitors}
 
 
 @router.post("/detect-frame")
@@ -364,141 +355,97 @@ async def detect_frame(
     background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     station_id: str = Form(...),
-    required_ppe: str = Form("[]")
+    required_ppe: str = Form("[]"),
+    user: AuthedUser = Depends(require_user),
 ):
-    """
-    Detect PPE in a single uploaded frame (for device cameras).
-    
-    This endpoint allows browser-based device cameras to send frames
-    for PPE detection without needing continuous video streaming.
-    """
+    """PPE detection on one uploaded frame (browser device cameras)."""
     try:
-        # Parse required PPE
         required_ppe_list: List[str] = json.loads(required_ppe)
-        
-        # Read image bytes
-        image_bytes = await image.read()
-        
-        # Run PPE detection
-        result = await asyncio.to_thread(
-            ppe_engine.detect,
-            image_bytes,
-            0.4,  # confidence threshold
-            required_ppe_list
-        )
-        
-        # Get zone_id for the station
-        zone_id = None
-        if supabase:
-            try:
-                station_result = supabase.table("monitoring_stations").select("zone_id").eq("id", station_id).single().execute()
-                if station_result.data:
-                    zone_id = station_result.data.get("zone_id")
-            except Exception as e:
-                logger.warning(f"Failed to fetch zone for station {station_id}: {e}")
-        
-        # Log PPE events if we have zone_id — deferred to a background task
-        # (batched insert) so the browser gets the detection result immediately
-        # instead of waiting on N sequential DB round-trips.
-        if supabase and zone_id:
-            status = "compliant" if result['compliant'] else "violation"
-            background_tasks.add_task(
-                _log_ppe_events, zone_id, station_id, status, result['detections']
-            )
-        
-        # Return detection result
-        return {
-            'timestamp': datetime.now().isoformat(),
-            'compliant': result['compliant'],
-            'violations': result['violations'],
-            'detections': result['detections'],
-            'inference_ms': result['inference_ms']
-        }
-        
-    except json.JSONDecodeError:
+        if not isinstance(required_ppe_list, list):
+            raise ValueError
+    except (json.JSONDecodeError, ValueError):
         raise HTTPException(status_code=400, detail="Invalid required_ppe JSON")
+
+    image_bytes = await image.read(MAX_FRAME_BYTES + 1)
+    if len(image_bytes) > MAX_FRAME_BYTES:
+        raise HTTPException(status_code=413, detail="Frame too large")
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Empty frame")
+
+    station = None
+    if supabase:
+        try:
+            station = await asyncio.to_thread(_station_with_org, station_id)
+        except Exception as e:
+            logger.warning("Failed to fetch station %s: %s", station_id, e)
+        if not station or station.get("org_id") != user.org_id:
+            raise HTTPException(status_code=404, detail="Station not found")
+
+    try:
+        result = await asyncio.to_thread(
+            ppe_engine.detect, image_bytes, DETECTION_CONFIDENCE, required_ppe_list
+        )
     except Exception as e:
-        logger.error(f"Error detecting frame: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("Error detecting frame: %s", e)
+        raise HTTPException(status_code=422, detail="Frame could not be processed")
+
+    # Logged after the response is sent, as one batched insert.
+    if station and station.get("zone_id"):
+        status = "compliant" if result["compliant"] else "violation"
+        background_tasks.add_task(
+            _log_ppe_events, station["zone_id"], station_id, status, result["detections"]
+        )
+
+    return {
+        "timestamp": datetime.now().isoformat(),
+        "compliant": result["compliant"],
+        "violations": result["violations"],
+        "detections": result["detections"],
+        "inference_ms": result["inference_ms"],
+    }
 
 
 @router.get("/station/{station_id}/latest")
-async def get_latest_detection(station_id: str):
-    """Get latest PPE detection result for a station"""
-    if station_id not in _active_monitors:
-        raise HTTPException(status_code=404, detail="Station not being monitored")
-    
-    detection = _active_monitors[station_id].get('last_detection')
+async def get_latest_detection(station_id: str, user: AuthedUser = Depends(require_user)):
+    detection = _monitor_for(station_id, user).get("last_detection")
     if not detection:
         raise HTTPException(status_code=404, detail="No detection data available yet")
-    
     return detection
 
 
+def _recompress(frame_data: bytes, quality: int) -> bytes:
+    img = cv2.imdecode(np.frombuffer(frame_data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return frame_data
+    ok, buffer = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return buffer.tobytes() if ok else frame_data
+
+
 @router.get("/station/{station_id}/mjpeg")
-async def stream_mjpeg(station_id: str, quality: int = 75):
-    """
-    MJPEG proxy stream for IP cameras.
-    Optimized for performance with configurable quality.
-    
-    Query params:
-    - quality: JPEG quality 1-100 (default 75, lower = faster/smaller)
-    """
-    if station_id not in _active_monitors:
-        raise HTTPException(status_code=404, detail="Station not being monitored")
-    
-    # Validate quality parameter
-    quality = max(50, min(quality, 95))  # Clamp between 50-95
-    
+async def stream_mjpeg(
+    station_id: str,
+    quality: int = 75,
+    token: str | None = Query(default=None, description="Supabase access token (an <img> cannot send headers)"),
+):
+    """MJPEG proxy stream for IP cameras. `quality` is clamped to 50-95."""
+    user = await user_from_token(token)
+    info = _monitor_for(station_id, user)
+    quality = max(50, min(quality, 95))
+
     async def generate_mjpeg():
-        """Generator that yields JPEG frames in MJPEG format"""
-        last_frame_bytes = None
-        frame_count = 0
-        
+        last_sent = None
         try:
-            while station_id in _active_monitors:
-                monitor_info = _active_monitors.get(station_id)
-                if not monitor_info:
-                    break
-                
-                frame_data = monitor_info.get('last_frame_bytes')
-                
-                if frame_data and frame_data != last_frame_bytes:
-                    frame_count += 1
-                    
-                    # Optional: Re-compress frame for bandwidth optimization
-                    # Only if quality is lower than 75 (detection uses 75)
-                    if quality < 75:
-                        try:
-                            # Decode and re-encode at lower quality
-                            import cv2
-                            import numpy as np
-                            nparr = np.frombuffer(frame_data, np.uint8)
-                            img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                            if img is not None:
-                                _, buffer = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, quality])
-                                frame_data = buffer.tobytes()
-                        except:
-                            pass  # Use original if re-encoding fails
-                    
-                    # Yield MJPEG frame
-                    yield (
-                        b'--frame\r\n'
-                        b'Content-Type: image/jpeg\r\n\r\n' + 
-                        frame_data + 
-                        b'\r\n'
-                    )
-                    last_frame_bytes = frame_data
-                
-                # Adaptive frame rate: ~15-20fps for smooth viewing
-                # Lower FPS = less bandwidth, still smooth enough
+            while _active_monitors.get(station_id) is info:
+                frame_data = info.get("last_frame_bytes")
+                if frame_data and frame_data is not last_sent:
+                    last_sent = frame_data
+                    if quality < JPEG_ENCODE_QUALITY:
+                        frame_data = await asyncio.to_thread(_recompress, frame_data, quality)
+                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame_data + b"\r\n"
                 await asyncio.sleep(0.05)  # 20fps max
-                
         except asyncio.CancelledError:
-            logger.info(f"MJPEG stream for station {station_id} cancelled (served {frame_count} frames)")
-        except Exception as e:
-            logger.error(f"Error in MJPEG stream: {e}")
-    
+            pass
+
     return StreamingResponse(
         generate_mjpeg(),
         media_type="multipart/x-mixed-replace; boundary=frame",
@@ -506,6 +453,6 @@ async def stream_mjpeg(station_id: str, quality: int = 75):
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
             "Expires": "0",
-            "X-Accel-Buffering": "no"  # Disable proxy buffering for Railway/Nginx
-        }
+            "X-Accel-Buffering": "no",
+        },
     )

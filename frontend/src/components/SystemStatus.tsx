@@ -135,13 +135,13 @@ export default function SystemStatus() {
   function getStatusIcon(status: string) {
     switch (status) {
       case "success":
-        return <CheckCircle2 size={16} className="text-safe" />;
+        return <CheckCircle2 size={16} className="text-ok" />;
       case "error":
-        return <XCircle size={16} className="text-corrosive" />;
+        return <XCircle size={16} className="text-danger" />;
       case "warning":
         return <AlertCircle size={16} className="text-hazard" />;
       default:
-        return <Circle size={16} className="text-steel animate-pulse" />;
+        return <Circle size={16} className="text-muted animate-pulse" />;
     }
   }
 
@@ -179,9 +179,9 @@ export default function SystemStatus() {
         </div>
       </CardHeader>
       <CardContent>
-        <div className="divide-y divide-white/10 border-t border-b border-white/10">
+        <div className="divide-y divide-line border-t border-b border-line">
           {checks.length === 0 ? (
-            <div className="text-center py-6 text-steel text-sm">
+            <div className="text-center py-6 text-muted text-sm">
               Running system checks…
             </div>
           ) : (
@@ -191,9 +191,9 @@ export default function SystemStatus() {
                   {getStatusIcon(check.status)}
                   <div>
                     <p className="font-medium text-sm">{check.name}</p>
-                    <p className="text-xs text-steel">{check.message}</p>
+                    <p className="text-xs text-muted">{check.message}</p>
                     {check.details && (
-                      <p className="text-xs text-corrosive mt-1">{check.details}</p>
+                      <p className="text-xs text-danger mt-1">{check.details}</p>
                     )}
                   </div>
                 </div>
@@ -204,7 +204,7 @@ export default function SystemStatus() {
         </div>
 
         {checks.length > 0 && (
-          <p className="text-xs text-steel mt-4">
+          <p className="text-xs text-muted mt-4">
             {passCount}/{checks.length} checks passed
           </p>
         )}

@@ -1,59 +1,70 @@
 import "./globals.css";
-import Script from "next/script";
-import { Rajdhani } from "next/font/google";
-import Navbar from "@/components/Navbar";
-import LayoutWrapper from "@/components/LayoutWrapper";
+import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
+import { Toaster } from "sileo";
+import SiteHeader from "@/components/SiteHeader";
+import { ConfirmHost } from "@/components/ui/confirm-dialog";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 
-// Rajdhani: condensed, technical, sci-fi-adjacent display face — used for
-// card titles, stat numbers, and headings to give the Hazmon cards and
-// dashboards a "trading card / HUD" feel without hurting body readability.
-const rajdhani = Rajdhani({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-rajdhani",
+// Geist: a neutral geometric sans with clear numerals for data screens.
+// Caveat: a handwritten accent used for one word at a time, echoing the
+// crayon-drawn logo. All self-hosted (SIL OFL, see ./fonts/LICENSE-OFL.txt):
+// no request to Google at build or run time.
+const geist = localFont({
+  src: "./fonts/geist-latin-wght-normal.woff2",
+  weight: "100 900",
+  variable: "--font-geist",
   display: "swap",
 });
 
-export const metadata = {
-  title: "ChemSafe — GHS-Lens",
-  description: "Real-time chemical hazard detection, running entirely on your device.",
+const geistMono = localFont({
+  src: "./fonts/geist-mono-latin-wght-normal.woff2",
+  weight: "100 900",
+  variable: "--font-geist-mono",
+  display: "swap",
+});
+
+const caveat = localFont({
+  src: "./fonts/caveat-latin-700-normal.woff2",
+  weight: "700",
+  variable: "--font-caveat",
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: {
+    default: "ChemSafe — GHS-Lens",
+    template: "%s · ChemSafe",
+  },
+  description: "Chemical hazard label recognition on your device, and live PPE compliance for workplace zones.",
   keywords: "chemical safety, GHS, hazard detection, PPE monitoring, workplace safety",
-  authors: [{ name: "ChemSafe Team" }],
   openGraph: {
     title: "ChemSafe — GHS-Lens",
-    description: "Real-time chemical hazard detection with AI-powered insights",
+    description: "Chemical hazard label recognition on your device, and live PPE compliance for workplace zones.",
     type: "website",
   },
 };
 
+export const viewport: Viewport = {
+  themeColor: "#faf8f5",
+  colorScheme: "light",
+};
+
+const apiOrigin = process.env.NEXT_PUBLIC_API_URL;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={rajdhani.variable}>
+    <html lang="en" className={`${geist.variable} ${geistMono.variable} ${caveat.variable}`}>
       <head>
-        {/* Preconnect to improve performance */}
-        <link rel="preconnect" href={process.env.NEXT_PUBLIC_API_URL} />
-        <link rel="preconnect" href="https://cdn.jsdelivr.net" />
-        {/* DNS prefetch for external resources */}
-        <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
+        {apiOrigin && <link rel="preconnect" href={apiOrigin} crossOrigin="anonymous" />}
       </head>
-      <body className="bg-ink text-paper font-body min-h-screen antialiased">
-        {/*
-          Loaded via CDN script tag, not `import`ed as an npm module.
-          onnxruntime-web's bundle ships pre-minified .mjs files that use
-          `import.meta` in a way that breaks Next's webpack build when
-          pulled into the module graph — this is the documented workaround.
-          Exposes a `window.ort` global; see lib/onnx/inference.ts.
-        */}
-        <Script
-          src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"
-          strategy="beforeInteractive"
-        />
+      <body className="min-h-dvh bg-canvas text-fg antialiased">
         <ServiceWorkerRegister />
-        <Navbar />
-        <LayoutWrapper>
-          {children}
-        </LayoutWrapper>
+        <SiteHeader />
+        <div id="main">{children}</div>
+        <ConfirmHost />
+        {/* Sileo's "light" theme draws dark toasts: an ink pill on the paper UI. */}
+        <Toaster position="top-center" theme="light" offset={{ top: 18 }} options={{ fill: "#1c1917", roundness: 18 }} />
       </body>
     </html>
   );

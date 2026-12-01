@@ -7,10 +7,14 @@ import ZoneConfirmationDialog from "@/components/ZoneConfirmationDialog";
 import { createClient } from "@/lib/supabase/client";
 import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
 import type { Detection } from "@/lib/onnx/inference";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { sileo } from "sileo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Shield, ScanSearch, Settings, CheckCircle2, Sparkles, FolderPlus } from "lucide-react";
+import { Input, Textarea } from "@/components/ui/input";
+import { Field } from "@/components/ui/field";
+import { Loader2, Shield, ScanSearch, Settings, CheckCircle2, FolderPlus } from "lucide-react";
 
 interface HazardInfo {
   class: string;
@@ -40,6 +44,7 @@ export default function AdminGHSScanner() {
   const [selectedPPE, setSelectedPPE] = useState<string[]>([]);
   const [additionalRequirements, setAdditionalRequirements] = useState<string>("");
   const [showConfirmation, setShowConfirmation] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const PPE_OPTIONS = [
     "helmet", "safety_goggles", "gloves", "safety_boots",
@@ -47,8 +52,7 @@ export default function AdminGHSScanner() {
   ];
 
   async function handleScanResult(dets: Detection[], text: string, conf: number) {
-    console.log("Scan result received:", { dets, text, conf });
-
+    
     setDetections(dets);
     setOcrText(text);
     setOcrConfidence(conf);
@@ -58,18 +62,18 @@ export default function AdminGHSScanner() {
     try {
       // Check if we have any detections
       if (!dets || dets.length === 0) {
-        console.warn("No GHS symbols detected in scan");
-        alert("No GHS symbols detected. Please try scanning a chemical product label with hazard pictograms.");
+        sileo.warning({
+          title: "No hazard pictograms found",
+          description: "Scan a label that shows GHS diamond symbols, in good light.",
+        });
         setLoading(false);
         return;
       }
 
-      console.log("Processing detections:", dets.map(d => d.class));
-
       // Get hazard info from backend
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/pubchem/lookup`, {
+      const res = await apiFetch("/pubchem/lookup", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        auth: false,
         body: JSON.stringify({
           ghs_classes: dets.map((d) => d.class),
           product_name_text: text || null
@@ -79,19 +83,16 @@ export default function AdminGHSScanner() {
       let hazardData = null;
       if (res.ok) {
         hazardData = await res.json();
-        console.log("Hazard data received:", hazardData);
         setHazards(hazardData.hazards || []);
 
         // Generate PPE recommendations based on hazards
         const ppeRecommendations = generatePPERecommendations(dets.map(d => d.class), hazardData.hazards || []);
-        console.log("PPE recommendations generated:", ppeRecommendations);
         setRecommendedPPE(ppeRecommendations);
         setSelectedPPE(ppeRecommendations);
       } else {
         console.warn("Failed to fetch hazard data:", res.status, res.statusText);
         // Still generate recommendations based on GHS classes only
         const ppeRecommendations = generatePPERecommendations(dets.map(d => d.class), []);
-        console.log("Fallback PPE recommendations:", ppeRecommendations);
         setRecommendedPPE(ppeRecommendations);
         setSelectedPPE(ppeRecommendations);
       }
@@ -100,7 +101,7 @@ export default function AdminGHSScanner() {
       const context = await resolveCurrentUserContext();
       if (context.orgId) {
         try {
-          const zonesRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/zones/org/${context.orgId}`);
+          const zonesRes = await apiFetch(`/zones/org/${context.orgId}`);
           if (zonesRes.ok) {
             const zonesData = await zonesRes.json();
             setZones(zonesData);
@@ -122,7 +123,6 @@ export default function AdminGHSScanner() {
             hazard_detected: dets.map((d) => d.class),
             pubchem_data: hazardData,
           });
-          console.log("Workplace scan logged successfully");
         } catch (error) {
           console.error("Failed to log workplace scan:", error);
           // Don't block the flow for logging errors
@@ -133,11 +133,13 @@ export default function AdminGHSScanner() {
       console.error("Failed to process scan:", error);
       // Fallback: still generate basic PPE recommendations
       const ppeRecommendations = generatePPERecommendations(dets.map(d => d.class), []);
-      console.log("Error fallback PPE recommendations:", ppeRecommendations);
       setRecommendedPPE(ppeRecommendations);
       setSelectedPPE(ppeRecommendations);
 
-      alert("Warning: Could not fetch detailed hazard information, but basic PPE recommendations have been generated based on detected symbols.");
+      sileo.warning({
+        title: "Hazard details unavailable",
+        description: "PPE suggestions are based on the detected symbols only.",
+      });
     } finally {
       setLoading(false);
     }
@@ -146,33 +148,35 @@ export default function AdminGHSScanner() {
   function generatePPERecommendations(ghsClasses: string[], hazardInfo: HazardInfo[]): string[] {
     const recommendations = new Set<string>();
 
-    // Base recommendations from GHS classes
+    // Base recommendations from GHS classes. These cases previously used
+    // "GHS_Symbol_01".."09", which the model never emits, so no suggestion
+    // was ever produced. Same groupings, keyed by the real class names.
     ghsClasses.forEach(cls => {
       switch (cls) {
-        case "GHS_Symbol_01": // Explosive
-        case "GHS_Symbol_02": // Flammable
+        case "GHS_Symbol_EXPLODING_BOMB":
+        case "GHS_Symbol_FLAME":
           recommendations.add("safety_goggles");
           recommendations.add("gloves");
           recommendations.add("safety_boots");
           break;
-        case "GHS_Symbol_03": // Oxidizing
-        case "GHS_Symbol_05": // Corrosive
-        case "GHS_Symbol_08": // Health hazard
+        case "GHS_Symbol_FLAME_OVER_CIRCLE": // oxidizer
+        case "GHS_Symbol_CORROSION":
+        case "GHS_Symbol_HEALTH_HAZARD":
           recommendations.add("safety_goggles");
           recommendations.add("gloves");
           recommendations.add("respirator");
           break;
-        case "GHS_Symbol_04": // Compressed gas
+        case "GHS_Symbol_GAS_CYLINDER":
           recommendations.add("safety_goggles");
           recommendations.add("gloves");
           break;
-        case "GHS_Symbol_06": // Toxic
-        case "GHS_Symbol_09": // Environmental hazard
+        case "GHS_Symbol_SKULL_AND_CROSSBONES":
+        case "GHS_Symbol_ENVIRONMENT":
           recommendations.add("respirator");
           recommendations.add("gloves");
           recommendations.add("safety_goggles");
           break;
-        case "GHS_Symbol_07": // Harmful/irritant
+        case "GHS_Symbol_EXCLAMATION_MARK":
           recommendations.add("gloves");
           recommendations.add("safety_goggles");
           break;
@@ -192,17 +196,14 @@ export default function AdminGHSScanner() {
 
     setCreatingZone(true);
     try {
-      const context = await resolveCurrentUserContext();
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/zones`, {
+      // org_id and created_by come from the verified session on the server.
+      const res = await apiFetch("/zones", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          org_id: context.orgId,
-          name: zoneName,
+          name: zoneName.trim(),
           hazard_types: detections?.map(d => d.class) || [],
           required_ppe: selectedPPE,
           additional_requirements: additionalRequirements.trim() || null,
-          created_by: context.user?.id,
         }),
       });
 
@@ -219,10 +220,16 @@ export default function AdminGHSScanner() {
         setHazards([]);
         setRecommendedPPE([]);
 
-        alert(`Zone "${zoneName}" created successfully!\n\nQR Code ID: ${data.qr_payload}\n\nYou can now print the QR code from the QR Codes tab.`);
+        sileo.success({
+          title: `Zone “${zoneName.trim()}” created`,
+          description: "Its check-in QR code is in the QR codes tab.",
+        });
+      } else {
+        sileo.error({ title: "Zone not created", description: await errorMessage(res, "Try again in a moment.") });
       }
     } catch (error) {
       console.error("Failed to create zone:", error);
+      sileo.error({ title: "Zone not created", description: "Can't reach the safety service." });
     } finally {
       setCreatingZone(false);
     }
@@ -230,13 +237,15 @@ export default function AdminGHSScanner() {
 
   function handleCreateZone() {
     if (!zoneName.trim()) {
-      alert("Please enter a zone name");
+      setFormError("Enter a zone name.");
+      document.getElementById("admin-zone-name")?.focus();
       return;
     }
     if (selectedPPE.length === 0) {
-      alert("Please select at least one PPE requirement");
+      setFormError("Select at least one PPE requirement.");
       return;
     }
+    setFormError(null);
     setShowConfirmation(true);
   }
 
@@ -250,7 +259,7 @@ export default function AdminGHSScanner() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-steel text-sm mb-4">
+          <p className="text-muted text-sm mb-4">
             Scan GHS pictograms on chemical products to assess workplace hazards and generate PPE requirements for a new zone.
           </p>
           <Button onClick={() => setScanning(true)} className="w-full">
@@ -281,7 +290,7 @@ export default function AdminGHSScanner() {
             >
               Cancel scan
             </Button>
-            <p className="text-xs text-steel text-center">
+            <p className="text-xs text-muted text-center">
               Point camera at GHS pictograms on the chemical product label
             </p>
           </div>
@@ -315,7 +324,7 @@ export default function AdminGHSScanner() {
           </Button>
 
           {loading ? (
-            <div className="flex items-center gap-2 text-steel text-sm">
+            <div className="flex items-center gap-2 text-muted text-sm">
               <Loader2 className="animate-spin" size={16} />
               Analyzing hazards and generating PPE recommendations…
             </div>
@@ -330,9 +339,9 @@ export default function AdminGHSScanner() {
               />
 
               {recommendedPPE.length > 0 && (
-                <div className="mt-6 border border-safe/30 rounded-lg overflow-hidden">
-                  <div className="flex items-center gap-2 px-4 py-3 bg-safe/10 border-b border-safe/20">
-                    <CheckCircle2 size={16} className="text-safe" />
+                <div className="mt-6 border border-ok/30 rounded-lg overflow-hidden">
+                  <div className="flex items-center gap-2 px-4 py-3 bg-ok/10 border-b border-ok/20">
+                    <CheckCircle2 size={16} className="text-ok" />
                     <h3 className="font-display font-semibold text-sm">
                       PPE requirements generated
                     </h3>
@@ -340,11 +349,11 @@ export default function AdminGHSScanner() {
 
                   <div className="p-4 space-y-5">
                     <div>
-                      <p className="text-xs text-steel mb-1">
+                      <p className="text-xs text-muted mb-1">
                         Based on the detected hazards:
                       </p>
-                      <p className="text-xs text-steel font-mono">
-                        {detections?.map(d => d.class.replace("GHS_Symbol_", "Symbol ")).join(", ")}
+                      <p className="text-xs text-muted font-mono">
+                        {Array.from(new Set(detections?.map(d => d.class.replace("GHS_Symbol_", "").replace(/_/g, " ").toLowerCase()))).join(", ")}
                       </p>
                     </div>
 
@@ -356,8 +365,8 @@ export default function AdminGHSScanner() {
                         {PPE_OPTIONS.map(ppe => (
                           <label key={ppe} className={`flex items-center gap-2 cursor-pointer p-2 rounded-md border transition-colors text-sm ${
                             selectedPPE.includes(ppe)
-                              ? "bg-safe/10 border-safe/40"
-                              : "bg-white/5 border-white/10"
+                              ? "bg-ok/10 border-ok/40"
+                              : "bg-raised border-line"
                           }`}>
                             <input
                               type="checkbox"
@@ -369,51 +378,52 @@ export default function AdminGHSScanner() {
                                   setSelectedPPE(prev => prev.filter(p => p !== ppe));
                                 }
                               }}
-                              className="rounded text-safe"
+                              className="rounded text-ok"
                             />
                             <span className="font-medium capitalize">
                               {ppe.replace(/_/g, ' ')}
                             </span>
                             {recommendedPPE.includes(ppe) && (
-                              <Sparkles size={11} className="text-safe ml-auto" />
+                              <span className="ml-auto text-[11px] text-muted">suggested</span>
                             )}
                           </label>
                         ))}
                       </div>
                     </div>
 
-                    <div className="border-t border-white/10 pt-4">
+                    <div className="border-t border-line pt-4">
                       <h4 className="font-display font-semibold text-sm mb-3 flex items-center gap-2">
                         <Settings size={14} />
                         Additional requirements (optional)
                       </h4>
-                      <textarea
+                      <Textarea
+                        aria-label="Additional requirements"
                         value={additionalRequirements}
                         onChange={(e) => setAdditionalRequirements(e.target.value)}
                         placeholder="Training certification required, buddy system mandatory, emergency shower location…"
-                        className="w-full p-3 rounded-md border border-white/20 bg-white/5 text-sm min-h-20 resize-vertical"
                         rows={3}
                       />
                     </div>
 
-                    <div className="border-t border-white/10 pt-4">
+                    <div className="border-t border-line pt-4">
                       <h4 className="font-display font-semibold text-sm mb-2 flex items-center gap-2">
                         <FolderPlus size={14} />
                         Create work zone
                       </h4>
-                      <p className="text-xs text-steel mb-3">
+                      <p className="text-xs text-muted mb-3">
                         Create a monitored work zone with these PPE requirements.
                       </p>
-                      <input
-                        type="text"
-                        placeholder="Zone name (e.g. Chemical Storage Area)"
-                        value={zoneName}
-                        onChange={(e) => setZoneName(e.target.value)}
-                        className="w-full p-3 rounded-md border border-white/15 bg-white/5 mb-3 text-sm"
-                      />
+                      <Field label="Zone name" htmlFor="admin-zone-name" error={formError} className="mb-3">
+                        <Input
+                          id="admin-zone-name"
+                          placeholder="e.g. Chemical storage area"
+                          value={zoneName}
+                          onChange={(e) => setZoneName(e.target.value)}
+                          aria-invalid={!!formError && !zoneName.trim()}
+                        />
+                      </Field>
                       <Button
                         onClick={handleCreateZone}
-                        disabled={!zoneName.trim() || selectedPPE.length === 0}
                         className="w-full"
                         size="lg"
                       >
@@ -436,13 +446,13 @@ export default function AdminGHSScanner() {
           <CardContent>
             <div className="space-y-2">
               {zones.map(zone => (
-                <div key={zone.id} className="p-3 border border-white/10 rounded-lg">
+                <div key={zone.id} className="p-3 border border-line rounded-lg">
                   <p className="font-display font-semibold text-sm">{zone.name}</p>
-                  <p className="text-xs text-steel mt-1">
+                  <p className="text-xs text-muted mt-1">
                     PPE: {zone.required_ppe.join(", ") || "None"}
                   </p>
-                  <p className="text-xs text-steel">
-                    Hazards: {zone.hazard_types.map(h => h.replace("GHS_Symbol_", "")).join(", ")}
+                  <p className="text-xs text-muted">
+                    Hazards: {Array.from(new Set(zone.hazard_types.map(h => h.replace("GHS_Symbol_", "").replace(/_/g, " ").toLowerCase()))).join(", ")}
                   </p>
                 </div>
               ))}

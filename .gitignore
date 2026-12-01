@@ -1,8 +1,11 @@
 # =========================
-# NEXT.JS
+# NEXT.JS / NODE (build output never belongs in git)
 # =========================
+node_modules/
+.next/
 frontend/node_modules/
 frontend/.next/
+frontend/frontend/
 frontend/out/
 frontend/build/
 
@@ -10,7 +13,9 @@ frontend/build/
 # PYTHON
 # =========================
 backend/venv/
+backend/.venv/
 backend/__pycache__/
+backend/.pytest_cache/
 backend/**/*.pyc
 
 # =========================

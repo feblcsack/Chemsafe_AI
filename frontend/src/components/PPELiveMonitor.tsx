@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Badge } from "@/components/ui/badge";
 import { ShieldCheck, ShieldAlert, WifiOff, Loader2 } from "lucide-react";
+import { getAccessToken, withToken } from "@/lib/api";
 
 interface Detection {
   class: string;
@@ -144,7 +145,7 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
         const bh    = (y2 - y1) * scale;
 
         const isViolation = VIOLATION_CLASSES.has(box.class);
-        const color = isViolation ? "#ef4444" : "#22c55e";
+        const color = isViolation ? "#e2783f" : "#faf8f5";
 
         // Corner-accent bounding box
         ctx.strokeStyle = color;
@@ -234,7 +235,10 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
 
       const apiUrl  = process.env.NEXT_PUBLIC_API_URL || "";
       const wsProto = apiUrl.startsWith("https") ? "wss" : "ws";
-      const wsUrl   = apiUrl.replace(/^https?/, wsProto) + `/ppe/stream/${workerId}/${zoneId}`;
+      // Browsers can't set headers on a WebSocket: the backend reads the
+      // Supabase access token from the query string instead.
+      const token   = await getAccessToken();
+      const wsUrl   = withToken(apiUrl.replace(/^https?/, wsProto) + `/ppe/stream/${workerId}/${zoneId}`, token);
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -284,7 +288,7 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
   // ─── Render ───────────────────────────────────────────────────────────────
 
   return (
-    <div className="rounded-xl overflow-hidden border border-white/10">
+    <div className="rounded-xl overflow-hidden border border-line">
       <div className="relative aspect-video bg-black">
         {/* Video */}
         <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
@@ -323,7 +327,7 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
 
         {/* Inference time */}
         {result && (
-          <div className="absolute bottom-3 right-3 text-[10px] text-steel font-display">
+          <div className="absolute bottom-3 right-3 text-[10px] text-muted font-display">
             {result.inference_ms}ms/frame
           </div>
         )}
@@ -331,17 +335,17 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
 
       {/* Required PPE checklist */}
       {requiredPpeStatus.length > 0 && (
-        <div className="p-3 bg-ink/50 border-t border-white/10">
+        <div className="p-3 bg-canvas/50 border-t border-line">
           <div className="grid grid-cols-2 gap-2">
             {requiredPpeStatus.map((item) => (
               <div
                 key={item.name}
                 className={`flex items-center gap-2 px-2 py-1 rounded text-xs ${
                   item.detected
-                    ? "bg-safe/20 text-safe"
+                    ? "bg-ok/20 text-ok"
                     : item.missing
-                    ? "bg-corrosive/20 text-corrosive"
-                    : "bg-white/5 text-steel"
+                    ? "bg-danger/20 text-danger"
+                    : "bg-raised text-muted"
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-current opacity-60 flex-shrink-0" />
@@ -357,8 +361,8 @@ export default function PPELiveMonitor({ workerId, zoneId, requiredPpe }: Props)
 
       {/* Violation banner */}
       {missingPpe.length > 0 && (
-        <div className="p-3 bg-corrosive/10 border-t border-corrosive/20">
-          <p className="text-sm text-corrosive font-display font-semibold">
+        <div className="p-3 bg-danger/10 border-t border-danger/20">
+          <p className="text-sm text-danger font-display font-semibold">
             Missing: {missingPpe.map((v) => v.replace("no_", "")).join(", ")}
           </p>
         </div>

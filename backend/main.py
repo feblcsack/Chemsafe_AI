@@ -13,7 +13,9 @@ NOTE: GHS pictogram detection and OCR run client-side in the browser
 product images for that flow. PPE detection is the one exception:
 it runs here, server-side, over a WebSocket video stream.
 """
+from contextlib import asynccontextmanager
 from pathlib import Path
+import logging
 import os
 
 from fastapi import FastAPI
@@ -45,7 +47,7 @@ def _suspend_proxy_env() -> dict[str, str]:
     for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
         value = os.environ.pop(key, None)
         if value is not None:
-          saved[key] = value
+            saved[key] = value
     return saved
 
 
@@ -60,10 +62,27 @@ from routers import pubchem, zones, scans, analytics, openvino_infer, ppe_stream
 
 _restore_proxy_env(_proxy_env)
 
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("chemsafe")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    logger.info(
+        "ChemSafe backend starting (env=%s, frontend=%s)",
+        os.getenv("RAILWAY_ENVIRONMENT", "local"),
+        os.getenv("FRONTEND_URL", "http://localhost:3000"),
+    )
+    yield
+    # Release IP-camera handles and cancel monitor tasks on shutdown/redeploy.
+    await camera_monitor.stop_all_monitors()
+
+
 app = FastAPI(
     title="ChemSafe API",
     description="Backend for GHS-Lens: PubChem proxy, zone/worker logic, analytics, PPE stream",
-    version="0.2.0",
+    version="0.3.0",
+    lifespan=lifespan,
 )
 
 origins = [
@@ -71,11 +90,10 @@ origins = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     "http://localhost:3001",
-    # Vercel preview deployments
-    "https://*.vercel.app",
 ]
 
-# Dynamic CORS for Vercel preview deployments
+# Vercel preview deployments. Literal "*" entries in allow_origins are not
+# wildcards in Starlette, so previews are matched by this regex instead.
 allow_origin_regex = os.getenv("CORS_ORIGIN_REGEX", r"https://.*\.vercel\.app")
 
 app.add_middleware(
@@ -102,7 +120,7 @@ def root():
     """Root endpoint"""
     return {
         "service": "ChemSafe API",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "status": "running",
         "docs": "/docs"
     }
@@ -114,18 +132,5 @@ def health():
     return {
         "status": "ok",
         "service": "chemsafe-backend",
-        "version": "0.2.0"
+        "version": "0.3.0"
     }
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Log startup information"""
-    print("=" * 60)
-    print("🚀 ChemSafe Backend Starting...")
-    print(f"📍 Environment: {os.getenv('RAILWAY_ENVIRONMENT', 'local')}")
-    print(f"🌐 Port: {os.getenv('PORT', '8000')}")
-    print(f"🔗 Frontend URL: {os.getenv('FRONTEND_URL', 'http://localhost:3000')}")
-    print(f"✅ Health check: /health")
-    print(f"📚 API docs: /docs")
-    print("=" * 60)

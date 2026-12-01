@@ -4,23 +4,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-display font-semibold tracking-tight transition-all duration-200 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-hazard focus-visible:ring-offset-2 focus-visible:ring-offset-ink",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium select-none cursor-pointer transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-hazard [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default:
-          "bg-hazard text-ink shadow-[0_0_0_1px_rgba(242,183,7,0.3),0_4px_20px_-4px_rgba(242,183,7,0.5)] hover:shadow-[0_0_0_1px_rgba(242,183,7,0.5),0_8px_28px_-4px_rgba(242,183,7,0.7)] hover:-translate-y-0.5",
-        destructive: "bg-corrosive text-white hover:bg-corrosive/90",
-        outline:
-          "border border-white/15 bg-white/[0.02] text-paper hover:bg-white/[0.06] hover:border-white/25",
-        ghost: "text-paper hover:bg-white/[0.06]",
-        link: "text-hazard underline-offset-4 hover:underline",
+        default: "bg-fg text-canvas shadow-[var(--shadow-card)] hover:bg-fg/85",
+        accent: "bg-hazard text-on-hazard shadow-[var(--shadow-card)] hover:bg-hazard-strong",
+        destructive: "bg-danger text-on-hazard hover:bg-hazard-strong",
+        outline: "border border-line-strong bg-surface/70 text-fg hover:bg-surface hover:border-muted/60",
+        secondary: "bg-raised text-fg hover:bg-line",
+        ghost: "text-fg hover:bg-raised",
+        link: "text-hazard underline-offset-4 hover:underline px-0 h-auto rounded-none",
       },
       size: {
-        default: "h-11 px-5 py-2",
-        sm: "h-9 px-3.5 text-xs",
-        lg: "h-[3.25rem] px-8 text-base",
-        icon: "h-10 w-10",
+        default: "h-11 px-5 text-sm",
+        sm: "h-9 px-3 text-[13px]",
+        lg: "h-12 px-7 text-[15px]",
+        icon: "h-11 w-11",
       },
     },
     defaultVariants: { variant: "default", size: "default" },
@@ -34,10 +34,16 @@ export interface ButtonProps
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, type, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
     return (
-      <Comp className={cn(buttonVariants({ variant, size, className }))} ref={ref} {...props} />
+      <Comp
+        ref={ref}
+        // Default to type="button" so a button inside a form never submits by accident.
+        type={asChild ? undefined : (type ?? "button")}
+        className={cn(buttonVariants({ variant, size, className }))}
+        {...props}
+      />
     );
   }
 );

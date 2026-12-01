@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, CheckCircle2, Shield } from "lucide-react";
+import { API_URL, apiFetch, getAccessToken, withToken } from "@/lib/api";
 
 interface PPEDetection {
   timestamp: string;
@@ -32,20 +33,25 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
   const canvasRef = useRef<HTMLCanvasElement>(null);
   
   // Adaptive quality based on connection speed
-  const [streamQuality, setStreamQuality] = useState(75);
-  
+  // Lower JPEG quality on slow connections. Read once at mount; this
+  // component only renders client-side, after the monitoring data loads.
+  const [streamQuality] = useState(() => {
+    const conn =
+      typeof navigator !== "undefined"
+        ? (navigator as Navigator & { connection?: { effectiveType?: string } }).connection
+        : undefined;
+    return conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g" ? 60 : 75;
+  });
+
+  // An <img> can't send an Authorization header, so the MJPEG proxy takes
+  // the session token as a query parameter. Rendered only once it's known.
+  const [token, setToken] = useState<string | null>(null);
   useEffect(() => {
-    // Detect slow connection and reduce quality
-    if ('connection' in navigator) {
-      const conn = (navigator as any).connection;
-      if (conn && (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g')) {
-        setStreamQuality(60); // Lower quality for slow connections
-      }
-    }
+    getAccessToken().then(setToken);
   }, []);
-  
-  // Use quality parameter in proxy URL
-  const proxyUrl = `${process.env.NEXT_PUBLIC_API_URL}/camera/station/${stationId}/mjpeg?quality=${streamQuality}`;
+  const proxyUrl = token
+    ? withToken(`${API_URL}/camera/station/${stationId}/mjpeg?quality=${streamQuality}`, token)
+    : null;
 
   // Throttled draw with frame skipping for performance
   const drawOverlayThrottled = useCallback(() => {
@@ -114,7 +120,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
       
       interval = setInterval(async () => {
       try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/camera/station/${stationId}/latest`);
+        const response = await apiFetch(`/camera/station/${stationId}/latest`);
         
         if (response.ok) {
           const data = await response.json();
@@ -186,10 +192,10 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
     if (!detection || detection.violations.length === 0) return null;
 
     const violationMap: Record<string, string> = {
-      'no_helmet': '⚠️ Helmet Missing',
-      'no_gloves': '⚠️ Gloves Missing',
-      'no_boots': '⚠️ Safety Boots Missing',
-      'no_goggle': '⚠️ Goggles Missing'
+      'no_helmet': 'Helmet Missing',
+      'no_gloves': 'Gloves Missing',
+      'no_boots': 'Safety Boots Missing',
+      'no_goggle': 'Goggles Missing'
     };
 
     return detection.violations.map(v => violationMap[v] || v);
@@ -202,7 +208,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
         {/* Camera Stream via MJPEG Proxy */}
         <img
           ref={imageRef}
-          src={proxyUrl}
+          src={proxyUrl ?? undefined}
           alt={`${stationName} live feed`}
           className="w-full h-full object-cover"
           onLoad={() => {
@@ -221,7 +227,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
         <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
         
         {/* LIVE Badge */}
-        <div className="absolute top-2 left-2 bg-red-600 text-white text-xs px-2 py-1 rounded flex items-center gap-1">
+        <div className="absolute top-2 left-2 bg-hazard text-on-hazard text-xs px-2 py-1 rounded flex items-center gap-1">
           <div className="w-2 h-2 bg-white rounded-full animate-pulse" />
           LIVE
         </div>
@@ -230,10 +236,10 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
         {detection && (
           <div className="absolute top-2 right-2 space-y-2">
             {/* Compliance Badge */}
-            <div className={`px-3 py-2 rounded-lg backdrop-blur-sm ${
+            <div className={`px-3 py-2 rounded-lg ${
               detection.compliant 
-                ? 'bg-green-500/90 text-white' 
-                : 'bg-red-500/90 text-white'
+                ? 'bg-fg/85 text-canvas' 
+                : 'bg-hazard/95 text-on-hazard'
             }`}>
               <div className="flex items-center gap-2 text-sm font-semibold">
                 {detection.compliant ? (
@@ -252,7 +258,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
 
             {/* Person Count */}
             {detection.detections.filter(d => d.class === 'Person').length > 0 && (
-              <div className="bg-blue-500/90 text-white text-xs px-2 py-1 rounded backdrop-blur-sm">
+              <div className="bg-fg/80 text-canvas text-xs px-2 py-1 rounded ">
                 👤 {detection.detections.filter(d => d.class === 'Person').length} Person(s) Detected
               </div>
             )}
@@ -281,14 +287,14 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
 
       {/* Detection Details Panel */}
       {detection && (
-        <Card className="border-white/10">
+        <Card className="border-line">
           <CardContent className="pt-4">
             {/* Detected Objects */}
             <div className="mb-3">
-              <h4 className="text-xs font-semibold text-steel mb-2">Detected Objects:</h4>
+              <h4 className="text-xs font-semibold text-muted mb-2">Detected Objects:</h4>
               <div className="flex flex-wrap gap-2">
                 {detection.detections.length === 0 ? (
-                  <span className="text-xs text-steel">No objects detected</span>
+                  <span className="text-xs text-muted">No objects detected</span>
                 ) : (
                   detection.detections.map((det, idx) => (
                     <Badge 
@@ -309,14 +315,14 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
 
             {/* PPE Status */}
             <div className="mb-3">
-              <h4 className="text-xs font-semibold text-steel mb-2">PPE Equipment:</h4>
+              <h4 className="text-xs font-semibold text-muted mb-2">PPE Equipment:</h4>
               <div className="flex flex-wrap gap-2">
                 {getDetectedPPE().length === 0 ? (
-                  <span className="text-xs text-steel">No PPE detected</span>
+                  <span className="text-xs text-muted">No PPE detected</span>
                 ) : (
                   getDetectedPPE().map((ppe, idx) => (
-                    <div key={idx} className="flex items-center gap-1 text-xs bg-safe/20 text-safe px-2 py-1 rounded">
-                      ✓ {ppe}
+                    <div key={idx} className="flex items-center gap-1 text-xs bg-ok/20 text-ok px-2 py-1 rounded">
+                      <CheckCircle2 size={12} aria-hidden /> {ppe}
                     </div>
                   ))
                 )}
@@ -326,10 +332,10 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
             {/* Violations */}
             {detection.violations.length > 0 && (
               <div className="mb-3">
-                <h4 className="text-xs font-semibold text-corrosive mb-2">⚠️ Safety Violations:</h4>
+                <h4 className="text-xs font-semibold text-danger mb-2 flex items-center gap-1.5"><AlertTriangle size={13} aria-hidden /> Safety violations</h4>
                 <div className="space-y-1">
                   {getViolationDetails()?.map((violation, idx) => (
-                    <div key={idx} className="text-xs bg-corrosive/10 text-corrosive px-2 py-1 rounded">
+                    <div key={idx} className="text-xs bg-danger/10 text-danger px-2 py-1 rounded">
                       {violation}
                     </div>
                   ))}
@@ -340,10 +346,10 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
             {/* Required PPE */}
             {requiredPPE.length > 0 && (
               <div className="mb-3">
-                <h4 className="text-xs font-semibold text-steel mb-2">Required PPE:</h4>
+                <h4 className="text-xs font-semibold text-muted mb-2">Required PPE:</h4>
                 <div className="flex flex-wrap gap-2">
                   {requiredPPE.map((ppe, idx) => (
-                    <span key={idx} className="text-xs bg-white/5 px-2 py-1 rounded">
+                    <span key={idx} className="text-xs bg-raised px-2 py-1 rounded">
                       {ppe.replace(/_/g, ' ')}
                     </span>
                   ))}
@@ -352,7 +358,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
             )}
 
             {/* Metadata */}
-            <div className="flex items-center justify-between text-xs text-steel pt-2 border-t border-white/10">
+            <div className="flex items-center justify-between text-xs text-muted pt-2 border-t border-line">
               <span>
                 Last updated: {new Date(detection.timestamp).toLocaleTimeString()}
               </span>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, CheckCircle2, Shield, Camera, Users } from "lucide-react";
+import { apiFetch } from "@/lib/api";
 
 interface PPEDetection {
   timestamp: string;
@@ -136,10 +137,8 @@ export default function DeviceCameraStream({
             formData.append("station_id", stationId);
             formData.append("required_ppe", JSON.stringify(requiredPPE));
 
-            const res = await fetch(
-              `${process.env.NEXT_PUBLIC_API_URL}/camera/detect-frame`,
-              { method: "POST", body: formData }
-            );
+            // Authenticated: the backend checks the station belongs to the caller's org.
+            const res = await apiFetch("/camera/detect-frame", { method: "POST", body: formData });
 
             if (res.ok) {
               const data: PPEDetection = await res.json();
@@ -147,10 +146,14 @@ export default function DeviceCameraStream({
               setError(null);
               updateSmoothedBoxTargets(data);
             } else {
-              setError(`Detection error ${res.status}`);
+              setError(
+                res.status === 401 ? "Session expired. Sign in again." :
+                res.status === 404 ? "Station not found for your organization." :
+                `Detection unavailable (${res.status})`
+              );
             }
-          } catch (e: any) {
-            setError(`Network error: ${e.message}`);
+          } catch {
+            setError("Can't reach the detection service.");
           } finally {
             inFlightRef.current = false;
           }
@@ -251,7 +254,7 @@ export default function DeviceCameraStream({
         const isMissing = box.class.startsWith("no_");
         const isPPE     = ["Helmet", "Gloves", "Vest", "Boots", "Goggles", "Mask"].includes(box.class);
         const isPerson  = box.class === "Person";
-        const color = isMissing ? "#ef4444" : isPPE ? "#22c55e" : isPerson ? "#3b82f6" : "#f59e0b";
+        const color = isMissing ? "#e2783f" : isPPE ? "#faf8f5" : isPerson ? "#faf8f5" : "#e2783f";
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.5;
@@ -402,14 +405,14 @@ export default function DeviceCameraStream({
 
         {/* LIVE badge */}
         {streaming && (
-          <div className="absolute top-2 left-2 bg-corrosive text-white text-xs font-bold px-2 py-1 rounded flex items-center gap-1.5">
+          <div className="absolute top-2 left-2 bg-danger text-white text-xs font-bold px-2 py-1 rounded flex items-center gap-1.5">
             <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
             LIVE
           </div>
         )}
 
         {/* Camera info chip */}
-        <div className="absolute top-2 right-2 bg-black/70 text-white text-xs px-2 py-1 rounded backdrop-blur-sm font-mono">
+        <div className="absolute top-2 right-2 bg-black/70 text-white text-xs px-2 py-1 rounded font-mono">
           <span className="inline-flex items-center gap-1">
             <Camera size={11} />
             {deviceLabel || "Device Camera"}
@@ -425,8 +428,8 @@ export default function DeviceCameraStream({
         {detection && (
           <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1.5">
             <div
-              className={`px-2.5 py-1.5 rounded-md backdrop-blur-sm text-xs font-medium flex items-center gap-1.5 ${
-                detection.compliant ? "bg-safe/90 text-black" : "bg-corrosive/90 text-white"
+              className={`px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 ${
+                detection.compliant ? "bg-ok/90 text-black" : "bg-danger/90 text-white"
               }`}
             >
               {detection.compliant ? (
@@ -436,7 +439,7 @@ export default function DeviceCameraStream({
               )}
             </div>
             {personCount > 0 && (
-              <div className="bg-black/70 text-white text-[10px] px-2 py-1 rounded backdrop-blur-sm flex items-center gap-1">
+              <div className="bg-black/70 text-white text-[10px] px-2 py-1 rounded flex items-center gap-1">
                 <Users size={11} /> {personCount} person{personCount > 1 ? "s" : ""}
               </div>
             )}
@@ -455,7 +458,7 @@ export default function DeviceCameraStream({
 
         {/* Error overlay — stream running but detection failing */}
         {error && streaming && (
-          <div className="absolute bottom-2 left-2 bg-corrosive/90 text-white text-xs px-3 py-2 rounded backdrop-blur-sm max-w-xs flex items-start gap-1.5">
+          <div className="absolute bottom-2 left-2 bg-danger/90 text-white text-xs px-3 py-2 rounded max-w-xs flex items-start gap-1.5">
             <AlertTriangle size={13} className="flex-shrink-0 mt-0.5" />
             {error}
           </div>
@@ -477,10 +480,10 @@ export default function DeviceCameraStream({
         <Card>
           <CardContent className="pt-4">
             <div className="mb-3">
-              <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">Detected objects</h4>
+              <h4 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">Detected objects</h4>
               <div className="flex flex-wrap gap-2">
                 {detection.detections.length === 0 ? (
-                  <span className="text-xs text-steel">No objects detected</span>
+                  <span className="text-xs text-muted">No objects detected</span>
                 ) : (
                   detection.detections.map((det, idx) => (
                     <Badge
@@ -504,13 +507,13 @@ export default function DeviceCameraStream({
             </div>
 
             <div className="mb-3">
-              <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">PPE equipped</h4>
+              <h4 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">PPE equipped</h4>
               <div className="flex flex-wrap gap-2">
                 {getDetectedPPE().length === 0 ? (
-                  <span className="text-xs text-steel">No PPE detected</span>
+                  <span className="text-xs text-muted">No PPE detected</span>
                 ) : (
                   getDetectedPPE().map((ppe, idx) => (
-                    <div key={idx} className="flex items-center gap-1 text-xs bg-safe/15 text-safe px-2 py-1 rounded">
+                    <div key={idx} className="flex items-center gap-1 text-xs bg-ok/15 text-ok px-2 py-1 rounded">
                       <CheckCircle2 size={11} /> {ppe}
                     </div>
                   ))
@@ -520,12 +523,12 @@ export default function DeviceCameraStream({
 
             {detection.violations.length > 0 && (
               <div className="mb-3">
-                <h4 className="text-xs font-semibold text-corrosive uppercase tracking-wide mb-2 flex items-center gap-1">
+                <h4 className="text-xs font-semibold text-danger uppercase tracking-wide mb-2 flex items-center gap-1">
                   <AlertTriangle size={12} /> Violations
                 </h4>
                 <div className="space-y-1">
                   {getViolationDetails()?.map((v, idx) => (
-                    <div key={idx} className="text-xs bg-corrosive/15 text-corrosive px-2 py-1 rounded">
+                    <div key={idx} className="text-xs bg-danger/15 text-danger px-2 py-1 rounded">
                       {v}
                     </div>
                   ))}
@@ -535,10 +538,10 @@ export default function DeviceCameraStream({
 
             {requiredPPE.length > 0 && (
               <div className="mb-3">
-                <h4 className="text-xs font-semibold text-steel uppercase tracking-wide mb-2">Required PPE</h4>
+                <h4 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">Required PPE</h4>
                 <div className="flex flex-wrap gap-2">
                   {requiredPPE.map((ppe, idx) => (
-                    <span key={idx} className="text-xs bg-white/5 px-2 py-1 rounded capitalize">
+                    <span key={idx} className="text-xs bg-raised px-2 py-1 rounded capitalize">
                       {ppe.replace(/_/g, " ")}
                     </span>
                   ))}
@@ -546,7 +549,7 @@ export default function DeviceCameraStream({
               </div>
             )}
 
-            <div className="flex items-center justify-between text-xs text-steel pt-2 border-t border-white/10">
+            <div className="flex items-center justify-between text-xs text-muted pt-2 border-t border-line">
               <span>Updated: {new Date(detection.timestamp).toLocaleTimeString()}</span>
               <span>Inference: {detection.inference_ms}ms</span>
             </div>

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
@@ -22,12 +23,15 @@ const nextConfig: NextConfig = {
 
   // Experimental features for better performance
   experimental: {
-    optimizePackageImports: ['lucide-react', 'framer-motion'],
+    optimizePackageImports: ['lucide-react', 'motion'],
   },
 
-  // Turbopack configuration (Next.js 16+)
-  // Empty config to silence warning - Turbopack handles optimization automatically
-  turbopack: {},
+  // Pin the workspace root to this app. A stray package-lock.json at the
+  // repo root made Next infer the wrong root, which broke next/font/google
+  // resolution under `next dev`.
+  turbopack: {
+    root: path.join(__dirname),
+  },
 
   // Headers for caching and security
   async headers() {

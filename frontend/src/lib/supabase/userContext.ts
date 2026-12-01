@@ -43,7 +43,21 @@ function getPreferredName(user: User): string | null {
   return null;
 }
 
-export async function resolveCurrentUserContext() {
+// Several components resolve the context on the same render (workspace
+// shell, dashboard). Resolving can create an organization for a new admin,
+// so concurrent callers share one in-flight request instead of racing.
+let inflight: ReturnType<typeof resolveUncached> | null = null;
+
+export function resolveCurrentUserContext() {
+  if (!inflight) {
+    inflight = resolveUncached().finally(() => {
+      inflight = null;
+    });
+  }
+  return inflight;
+}
+
+async function resolveUncached() {
   const supabase = createClient();
 
   const {

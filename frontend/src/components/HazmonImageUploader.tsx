@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Upload, X, Image as ImageIcon } from 'lucide-react';
+import { confirmAction } from '@/components/ui/confirm-dialog';
 
 interface HazmonImageUploaderProps {
   hazmonId: string;
@@ -105,7 +106,12 @@ export default function HazmonImageUploader({
   }
 
   async function handleRemoveImage() {
-    if (!confirm('Remove custom image and use default icon?')) return;
+    const ok = await confirmAction({
+      title: 'Remove custom image?',
+      description: 'The card goes back to its default artwork.',
+      confirmLabel: 'Remove image',
+    });
+    if (!ok) return;
 
     setUploading(true);
     setError(null);
@@ -146,7 +152,7 @@ export default function HazmonImageUploader({
     <div className="space-y-3">
       {/* Current Image Preview */}
       {currentImageUrl && (
-        <div className="relative w-full aspect-square bg-black/20 rounded-lg overflow-hidden border border-white/10">
+        <div className="relative w-full aspect-square bg-black/20 rounded-lg overflow-hidden border border-line">
           <img
             src={currentImageUrl}
             alt="Custom Hazmon"
@@ -155,7 +161,7 @@ export default function HazmonImageUploader({
           <button
             onClick={handleRemoveImage}
             disabled={uploading}
-            className="absolute top-2 right-2 bg-red-500/90 hover:bg-red-600 text-white p-1.5 rounded-full transition-colors disabled:opacity-50"
+            className="absolute top-2 right-2 bg-danger hover:bg-hazard-strong text-on-hazard p-1.5 rounded-full transition-colors disabled:opacity-50"
           >
             <X size={14} />
           </button>
@@ -201,11 +207,11 @@ export default function HazmonImageUploader({
 
       {/* Error Message */}
       {error && (
-        <p className="text-xs text-red-500">{error}</p>
+        <p className="text-xs text-danger">{error}</p>
       )}
 
       {/* Help Text */}
-      <p className="text-xs text-steel">
+      <p className="text-xs text-muted">
         {currentImageUrl 
           ? 'Upload a new image to replace the current one'
           : 'Upload your own artwork for this Hazmon (max 2MB)'}

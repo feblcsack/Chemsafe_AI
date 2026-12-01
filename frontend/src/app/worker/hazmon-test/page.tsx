@@ -5,8 +5,20 @@ import { createClient } from '@/lib/supabase/client';
 import { hazmonService } from '@/lib/hazmonService';
 import HazmonCardReveal from '@/components/HazmonCardReveal';
 import { HazmonCard } from '@/types/hazmon';
+import { notFound } from 'next/navigation';
+import { sileo } from 'sileo';
 
+/**
+ * Developer test harness for the Hazmon flow. Its buttons write test scans
+ * into the signed-in user's real collection, so it only exists in
+ * development builds.
+ */
 export default function HazmonTestPage() {
+  if (process.env.NODE_ENV === 'production') notFound();
+  return <HazmonTestHarness />;
+}
+
+function HazmonTestHarness() {
   const [hazmon, setHazmon] = useState<HazmonCard | null>(null);
   const [isNew, setIsNew] = useState(false);
   const supabase = createClient();
@@ -14,7 +26,7 @@ export default function HazmonTestPage() {
   async function testFlammableScan() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
-      alert('Please login first');
+      sileo.warning({ title: 'Sign in first' });
       return;
     }
 
@@ -32,7 +44,7 @@ export default function HazmonTestPage() {
       setIsNew(result.isNewDiscovery);
     } catch (error) {
       console.error('Error:', error);
-      alert('Error: ' + (error as Error).message);
+      sileo.error({ title: 'Test scan failed', description: (error as Error).message });
     }
   }
 
@@ -61,7 +73,7 @@ export default function HazmonTestPage() {
     });
 
     if (result.combinationAlert) {
-      alert('⚠️ COMBINATION ALERT!\n\n' + result.combinationAlert.warningMessage);
+      sileo.warning({ title: 'Combination alert', description: result.combinationAlert.warningMessage });
     }
 
     setHazmon(result.hazmonCard);
@@ -69,48 +81,48 @@ export default function HazmonTestPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-950 p-8">
+    <div className="p-4 sm:p-8">
       <div className="max-w-md mx-auto">
-        <h1 className="text-white text-3xl font-bold mb-2">🧪 Hazmon Test</h1>
-        <p className="text-gray-400 mb-6">Test Hazmon system without real scanner</p>
+        <h1 className="text-fg text-3xl font-semibold mb-2">🧪 Hazmon Test</h1>
+        <p className="text-muted mb-6">Test Hazmon system without real scanner</p>
         
         <div className="space-y-3">
           <button
             onClick={testFlammableScan}
-            className="w-full bg-orange-600 hover:bg-orange-700 text-white px-6 py-4 rounded-lg font-semibold text-left"
+            className="w-full bg-hazard hover:bg-hazard-strong text-on-hazard px-6 py-4 rounded-[var(--radius-panel)] font-semibold text-left"
           >
             <div className="flex items-center gap-3">
               <span className="text-3xl">🔥</span>
               <div>
                 <div className="font-bold">Test: Ignivore (Flammable)</div>
-                <div className="text-sm text-orange-200">Simulate ethanol scan</div>
+                <div className="text-sm text-on-hazard/80">Simulate ethanol scan</div>
               </div>
             </div>
           </button>
 
           <button
             onClick={testCombination}
-            className="w-full bg-red-600 hover:bg-red-700 text-white px-6 py-4 rounded-lg font-semibold text-left"
+            className="w-full bg-fg hover:bg-fg/85 text-canvas px-6 py-4 rounded-[var(--radius-panel)] font-semibold text-left"
           >
             <div className="flex items-center gap-3">
               <span className="text-3xl">⚠️</span>
               <div>
                 <div className="font-bold">Test: Dangerous Combination</div>
-                <div className="text-sm text-red-200">Flammable + Oxidizing alert</div>
+                <div className="text-sm text-canvas/75">Flammable + Oxidizing alert</div>
               </div>
             </div>
           </button>
 
           <a
             href="/worker/hazdex"
-            className="block w-full bg-purple-600 hover:bg-purple-700 text-white px-6 py-4 rounded-lg font-semibold text-center"
+            className="block w-full glass text-fg px-6 py-4 rounded-[var(--radius-panel)] font-semibold text-center"
           >
             🎴 View My Hazdex
           </a>
 
           <a
             href="/worker/dashboard"
-            className="block w-full bg-gray-700 hover:bg-gray-600 text-white px-6 py-4 rounded-lg font-semibold text-center"
+            className="block w-full border border-line-strong bg-surface hover:bg-raised text-fg px-6 py-4 rounded-[var(--radius-panel)] font-semibold text-center"
           >
             ← Back to Dashboard
           </a>
@@ -122,7 +134,7 @@ export default function HazmonTestPage() {
           hazmonCard={hazmon}
           isNew={isNew}
           onClose={() => setHazmon(null)}
-          onViewSafety={() => alert('Safety detail page (to be implemented)')}
+          onViewSafety={() => sileo.info({ title: 'Safety guide', description: 'Opens the hazard table on the home page.' })}
         />
       )}
     </div>

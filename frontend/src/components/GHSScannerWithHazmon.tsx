@@ -115,8 +115,8 @@ export default function GHSScannerWithHazmon({
             setIsNewDiscovery(false);
           }}
           onViewSafety={() => {
-            // Navigate to safety details or show modal
-            router.push(`/safety/${revealedHazmon.ghsCategory}`);
+            // The hazard reference table on the landing page is the safety guide.
+            router.push(`/#hazard-${revealedHazmon.ghsCategory}`);
           }}
         />
       )}

@@ -1,42 +1,39 @@
-from fastapi import APIRouter, HTTPException
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-import os
-from supabase import create_client, Client
+
+from auth import AuthedUser, ensure_org_access, require_admin, require_user
+from db import require_db
 
 router = APIRouter()
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
-# Lazy/guarded client creation — importing this module must never crash the
-# app at startup just because env vars aren't configured yet (e.g. first
-# deploy before Railway env vars are set). Endpoints that need it will get
-# a clear runtime error instead of the whole process failing to boot.
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-    if SUPABASE_URL and SUPABASE_SERVICE_KEY
-    else None
-)
-
 
 class ZoneCreate(BaseModel):
-    org_id: str
     name: str
     hazard_types: list[str]       # detected GHS classes from the assessment scan
     required_ppe: list[str]       # derived / admin-confirmed, e.g. ["gloves","goggles"]
     additional_requirements: str | None = None  # extra safety requirements text
-    created_by: str               # admin user id
-
-
-def _require_db():
-    if supabase is None:
-        raise HTTPException(503, "Backend is not configured (missing SUPABASE_URL/SUPABASE_SERVICE_KEY)")
-    return supabase
+    # Still accepted so existing clients keep validating, but ignored: the
+    # org and creator come from the verified session, never from the body.
+    org_id: str | None = None
+    created_by: str | None = None
 
 
 @router.post("")
-def create_zone(zone: ZoneCreate):
-    db = _require_db()
-    result = db.table("zones").insert(zone.model_dump()).execute()
+async def create_zone(zone: ZoneCreate, admin: AuthedUser = Depends(require_admin)):
+    db = require_db()
+    if not admin.org_id:
+        raise HTTPException(400, "Your account is not linked to an organization yet")
+    if not zone.name.strip():
+        raise HTTPException(400, "Zone name is required")
+
+    row = zone.model_dump(exclude={"org_id", "created_by"})
+    row["name"] = zone.name.strip()
+    row["org_id"] = admin.org_id
+    row["created_by"] = admin.id
+
+    result = await asyncio.to_thread(lambda: db.table("zones").insert(row).execute())
     if not result.data:
         raise HTTPException(500, "Failed to create zone")
     zone_row = result.data[0]
@@ -44,17 +41,24 @@ def create_zone(zone: ZoneCreate):
     return {"zone": zone_row, "qr_payload": zone_row["id"]}
 
 
+@router.get("/org/{org_id}")
+async def list_zones(org_id: str, user: AuthedUser = Depends(require_user)):
+    ensure_org_access(user, org_id)
+    db = require_db()
+    result = await asyncio.to_thread(
+        lambda: db.table("zones").select("*").eq("org_id", org_id).execute()
+    )
+    return result.data
+
+
 @router.get("/{zone_id}")
-def get_zone(zone_id: str):
-    db = _require_db()
-    result = db.table("zones").select("*").eq("id", zone_id).execute()
+async def get_zone(zone_id: str, user: AuthedUser = Depends(require_user)):
+    # Any signed-in user may read a zone by id: workers join a zone by
+    # scanning its QR code, which happens before they belong to that org.
+    db = require_db()
+    result = await asyncio.to_thread(
+        lambda: db.table("zones").select("*").eq("id", zone_id).limit(1).execute()
+    )
     if not result.data:
         raise HTTPException(404, "Zone not found")
     return result.data[0]
-
-
-@router.get("/org/{org_id}")
-def list_zones(org_id: str):
-    db = _require_db()
-    result = db.table("zones").select("*").eq("org_id", org_id).execute()
-    return result.data

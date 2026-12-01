@@ -1,64 +1,52 @@
 """
 Safety alert delivery endpoint.
 
-Inserts directly via the service-role key, bypassing any client-side
-RLS policies that might silently reject the INSERT when the admin's
-JWT doesn't satisfy the `sent_by` policy check.  The caller still
-passes their own user ID for `sent_by`; we just execute it with
-elevated credentials so the insert is never silently dropped.
+Inserts with the service-role key so the write is never silently dropped by
+client-side RLS. `sent_by` comes from the verified admin session, and the
+target worker must be checked into a zone of the admin's own organization.
 """
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-import os
-from supabase import create_client, Client
+import asyncio
+import logging
+from typing import Literal
 
-from auth import require_admin, AuthedUser
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import AuthedUser, require_admin
+from db import require_db
 
 router = APIRouter()
-
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
-supabase: Client | None = (
-    create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-    if SUPABASE_URL and SUPABASE_SERVICE_KEY
-    else None
-)
+logger = logging.getLogger("alerts")
 
 
 class AlertPayload(BaseModel):
     worker_id: str
     zone_id: str | None = None
-    message: str
-    alert_type: str = "warning"   # "info" | "warning" | "danger"
-    # sent_by is no longer accepted from the client — see require_admin below.
+    message: str = Field(max_length=1000)
+    alert_type: Literal["info", "warning", "danger"] = "warning"
 
 
 @router.post("")
 async def send_alert(payload: AlertPayload, admin: AuthedUser = Depends(require_admin)):
-    """
-    Insert a safety alert for a worker.
-
-    Uses the Supabase service-role key so the insert succeeds regardless
-    of client-side RLS policies on the `worker_alerts` table. `sent_by` is
-    taken from the verified admin session, never from the request body —
-    previously any caller could set sent_by to any value and the alert
-    would look like it came from that admin.
-    """
-    if not supabase:
-        raise HTTPException(status_code=500, detail="Database not configured")
+    db = require_db()
 
     if not payload.worker_id or not payload.message.strip():
         raise HTTPException(status_code=400, detail="worker_id and message are required")
 
-    valid_types = {"info", "warning", "danger"}
-    if payload.alert_type not in valid_types:
-        raise HTTPException(
-            status_code=400,
-            detail=f"alert_type must be one of {sorted(valid_types)}"
+    def _insert():
+        # The worker must currently be checked into one of this admin's zones.
+        checkin = (
+            db.table("worker_zone_map")
+            .select("zone_id, zones!inner(org_id)")
+            .eq("worker_id", payload.worker_id)
+            .eq("zones.org_id", admin.org_id)
+            .limit(1)
+            .execute()
         )
+        if not checkin.data:
+            raise HTTPException(status_code=403, detail="Worker is not in your organization's zones")
 
-    try:
-        result = supabase.table("worker_alerts").insert({
+        return db.table("worker_alerts").insert({
             "worker_id":  payload.worker_id,
             "zone_id":    payload.zone_id,
             "message":    payload.message.strip(),
@@ -66,12 +54,15 @@ async def send_alert(payload: AlertPayload, admin: AuthedUser = Depends(require_
             "sent_by":    admin.id,
         }).execute()
 
-        if not result.data:
-            raise HTTPException(status_code=500, detail="Insert returned no data — check RLS policies")
-
-        return {"success": True, "alert": result.data[0]}
-
+    try:
+        result = await asyncio.to_thread(_insert)
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("worker_alerts insert failed: %s", e)
+        raise HTTPException(status_code=500, detail="Alert could not be saved")
+
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Alert could not be saved")
+
+    return {"success": True, "alert": result.data[0]}

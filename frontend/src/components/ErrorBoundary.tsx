@@ -36,15 +36,15 @@ export default class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <Card className="border-corrosive/30 bg-corrosive/5">
+        <Card className="border-danger/30 bg-danger/5">
           <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-corrosive text-sm font-semibold uppercase tracking-wide">
+            <CardTitle className="flex items-center gap-2 text-danger text-sm font-semibold uppercase tracking-wide">
               <AlertTriangle size={16} />
               Module failed to load
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-steel text-sm mb-4">
+            <p className="text-muted text-sm mb-4">
               {this.state.error?.message || "An unexpected error occurred."}
             </p>
             <Button
