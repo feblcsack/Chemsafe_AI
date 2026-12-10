@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { sileo } from "sileo";
 import { Camera, CameraOff, Clock, MapPin, Pause, Play, RefreshCw, Send, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -77,11 +77,16 @@ export default function AdminLiveMonitoring() {
   const [monitoringActive, setMonitoringActive] = useState(false);
   const [togglingMonitoring, setTogglingMonitoring] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const orgIdRef = useRef<string | null>(null);
+  const zoneIdsRef = useRef<Set<string>>(new Set());
 
   const loadMonitoringData = useCallback(async () => {
     try {
       const supabase = createClient();
-      const { orgId } = await resolveCurrentUserContext();
+      // The org doesn't change during a session: resolve it once, not on
+      // every realtime reload (it costs an auth round-trip + a profile read).
+      if (!orgIdRef.current) orgIdRef.current = (await resolveCurrentUserContext()).orgId;
+      const orgId = orgIdRef.current;
       if (!orgId) return;
 
       const { data: orgZones, error: zoneError } = await supabase
@@ -91,6 +96,7 @@ export default function AdminLiveMonitoring() {
       if (zoneError) throw zoneError;
 
       setZones(orgZones || []);
+      zoneIdsRef.current = new Set((orgZones || []).map((z) => z.id));
       if (!orgZones?.length) {
         setActiveWorkers([]);
         setStations([]);
@@ -168,11 +174,27 @@ export default function AdminLiveMonitoring() {
       .filter((ch) => ch.topic === `realtime:${topic}`)
       .forEach((ch) => supabase.removeChannel(ch));
 
+    // Check-ins/outs arrive in bursts (a shift starting): one reload per window.
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (reloadTimer) return;
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        void loadMonitoringData();
+      }, 1000);
+    };
+    // Realtime is not org-filtered: ignore other organizations' rows.
+    const isOurZone = (zoneId?: string) => !!zoneId && zoneIdsRef.current.has(zoneId);
+
     const channel = supabase.channel(topic);
     channel
-      .on("postgres_changes", { event: "*", schema: "public", table: "worker_zone_map" }, () => loadMonitoringData())
+      .on("postgres_changes", { event: "*", schema: "public", table: "worker_zone_map" }, (payload) => {
+        const row = (payload.new ?? payload.old) as { zone_id?: string } | null;
+        if (!row?.zone_id || isOurZone(row.zone_id)) scheduleReload();
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "ppe_events" }, (payload) => {
-        const e = payload.new as ComplianceStatus;
+        const e = payload.new as ComplianceStatus & { zone_id?: string };
+        if (!isOurZone(e.zone_id)) return;
         setCompliance((prev) => ({
           ...prev,
           [e.worker_id]: { worker_id: e.worker_id, compliance_status: e.compliance_status, detected_at: e.detected_at },
@@ -182,6 +204,7 @@ export default function AdminLiveMonitoring() {
 
     return () => {
       cancelled = true;
+      if (reloadTimer) clearTimeout(reloadTimer);
       supabase.removeChannel(channel);
     };
   }, [loadMonitoringData, checkMonitoringStatus]);
@@ -264,7 +287,15 @@ export default function AdminLiveMonitoring() {
     );
   }
 
-  const statuses = Object.values(compliance).filter((c) => activeWorkers.some((w) => w.worker_id === c.worker_id));
+  // Lookup tables, built once per render instead of a .find() per row.
+  const activeIds = new Set(activeWorkers.map((w) => w.worker_id));
+  const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const workersPerZone = new Map<string, number>();
+  for (const w of activeWorkers) workersPerZone.set(w.zone_id, (workersPerZone.get(w.zone_id) ?? 0) + 1);
+  const activeStationByZone = new Map<string, MonitoringStation>();
+  for (const st of stations) if (st.status === "active" && !activeStationByZone.has(st.zone_id)) activeStationByZone.set(st.zone_id, st);
+
+  const statuses = Object.values(compliance).filter((c) => activeIds.has(c.worker_id));
   const violations = statuses.filter((c) => c.compliance_status === "violation").length;
   const compliant = statuses.filter((c) => c.compliance_status === "compliant").length;
   const selected = activeWorkers.find((w) => w.worker_id === selectedWorker);
@@ -338,7 +369,7 @@ export default function AdminLiveMonitoring() {
             <ul className="divide-y divide-line">
               {activeWorkers.map((worker) => {
                 const status = compliance[worker.worker_id]?.compliance_status;
-                const station = stations.find((s) => s.zone_id === worker.zone_id && s.status === "active");
+                const station = activeStationByZone.get(worker.zone_id);
                 const isSelected = selectedWorker === worker.worker_id;
                 return (
                   <li key={worker.worker_id}>
@@ -456,9 +487,9 @@ export default function AdminLiveMonitoring() {
         ) : (
           <div className="grid gap-6 lg:grid-cols-2">
             {stations.map((station) => {
-              const zone = zones.find((z) => z.id === station.zone_id);
+              const zone = zoneById.get(station.zone_id);
               const requiredPPE = zone?.required_ppe || [];
-              const workersInZone = activeWorkers.filter((w) => w.zone_id === station.zone_id).length;
+              const workersInZone = workersPerZone.get(station.zone_id) ?? 0;
               const isDevice = station.camera_type === "device";
               const live = station.status === "active" && (isDevice ? !!station.camera_device_id : monitoringActive);
 

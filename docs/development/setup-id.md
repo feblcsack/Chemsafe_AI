@@ -27,7 +27,8 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_KEY=your_service_role_key_here
 FRONTEND_URL=http://localhost:3000
-PPE_MIN_FRAME_INTERVAL_S=0.5
+# Opsional: lihat docs/development/performance.md untuk semua variabel PPE
+PPE_ENGINE=auto
 ORT_INTRA_OP_THREADS=2
 ```
 

@@ -27,24 +27,33 @@ declare global {
 const ORT_VERSION = "1.19.2";
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 
+// Two bundles: the default one only registers the CPU/WASM backends (the
+// "webgpu" provider used to be requested but was silently skipped because
+// ort.min.js doesn't contain it). The WebGPU bundle is loaded only on
+// devices that actually have a WebGPU adapter.
+type OrtBundle = "wasm" | "webgpu";
+const ORT_BUNDLES: Record<OrtBundle, string> = { wasm: "ort.min.js", webgpu: "ort.webgpu.min.js" };
 let ortPromise: Promise<typeof OrtTypes> | null = null;
+let ortBundle: OrtBundle | null = null;
 
 /** Injects the ORT script once and resolves with window.ort. */
-export function loadOrt(): Promise<typeof OrtTypes> {
+export function loadOrt(bundle: OrtBundle = ortBundle ?? "wasm"): Promise<typeof OrtTypes> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("onnxruntime-web can only load in the browser."));
   }
   if (window.ort) return Promise.resolve(window.ort);
   if (!ortPromise) {
+    ortBundle = bundle;
     ortPromise = new Promise<typeof OrtTypes>((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = `${ORT_BASE}ort.min.js`;
+      script.src = `${ORT_BASE}${ORT_BUNDLES[bundle]}`;
       script.async = true;
       script.crossOrigin = "anonymous";
       script.onload = () =>
         window.ort ? resolve(window.ort) : reject(new Error("onnxruntime-web failed to initialise."));
       script.onerror = () => {
         ortPromise = null; // allow a retry, e.g. after the connection returns
+        ortBundle = null;
         script.remove();
         reject(new Error("Could not download the detection runtime. Check your connection."));
       };
@@ -52,6 +61,16 @@ export function loadOrt(): Promise<typeof OrtTypes> {
     });
   }
   return ortPromise;
+}
+
+/** True when the browser exposes a usable WebGPU adapter. */
+async function hasWebGPU(): Promise<boolean> {
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown | null> } }).gpu;
+    return !!gpu && (await gpu.requestAdapter()) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export const GHS_CLASSES = [
@@ -74,7 +93,11 @@ export interface Detection {
   box: [number, number, number, number]; // x1,y1,x2,y2 in ORIGINAL image pixels
 }
 
+// WASM: the int8 model (dynamic quantization, ConvInteger - fast on CPU).
+// WebGPU: the fp16 model; WebGPU has no ConvInteger kernel, so the int8
+// model would bounce between GPU and CPU. Both take/return float32.
 const MODEL_URL = "/models/ghs-detector.int8.onnx";
+const MODEL_URL_GPU = "/models/ghs-detector.fp16.onnx";
 const INPUT_SIZE = 640;
 
 export interface ModelLoadProgress {
@@ -131,22 +154,36 @@ export function getSession(
   onProgress?: (p: ModelLoadProgress) => void
 ): Promise<OrtTypes.InferenceSession> {
   if (!sessionPromise) {
-    // Runtime script and model download start in parallel.
-    sessionPromise = Promise.all([loadOrt(), fetchModelWithProgress(MODEL_URL, onProgress)])
-      .then(([ort, buf]) => {
-        ort.env.wasm.wasmPaths = ORT_BASE;
-        return ort.InferenceSession.create(new Uint8Array(buf), {
-          executionProviders: ["webgpu", "wasm"], // tries WebGPU first, falls back to WASM
-          graphOptimizationLevel: "all",
-        });
-      })
-      .catch((err) => {
-        sessionPromise = null; // don't cache a failure forever
-        throw err;
-      });
+    sessionPromise = createSession(onProgress).catch((err) => {
+      sessionPromise = null; // don't cache a failure forever
+      throw err;
+    });
   }
-  // TypeScript now knows sessionPromise is not null here
-  return sessionPromise as Promise<OrtTypes.InferenceSession>;
+  return sessionPromise;
+}
+
+async function createSession(onProgress?: (p: ModelLoadProgress) => void): Promise<OrtTypes.InferenceSession> {
+  // A page that already loaded the runtime keeps that bundle.
+  const gpu = ortBundle ? ortBundle === "webgpu" : await hasWebGPU();
+  if (gpu) {
+    try {
+      // Runtime script and model download start in parallel.
+      const [ort, buf] = await Promise.all([loadOrt("webgpu"), fetchModelWithProgress(MODEL_URL_GPU, onProgress)]);
+      ort.env.wasm.wasmPaths = ORT_BASE;
+      return await ort.InferenceSession.create(new Uint8Array(buf), {
+        executionProviders: ["webgpu"],
+        graphOptimizationLevel: "all",
+      });
+    } catch (err) {
+      console.warn("WebGPU detection unavailable, using WASM:", err);
+    }
+  }
+  const [ort, buf] = await Promise.all([loadOrt(), fetchModelWithProgress(MODEL_URL, onProgress)]);
+  ort.env.wasm.wasmPaths = ORT_BASE;
+  return ort.InferenceSession.create(new Uint8Array(buf), {
+    executionProviders: ["wasm"],
+    graphOptimizationLevel: "all",
+  });
 }
 
 interface Letterbox {
@@ -156,8 +193,17 @@ interface Letterbox {
   padY: number;
 }
 
+// One canvas and one input buffer for every frame, instead of a new canvas
+// and a new 4.9 MB Float32Array every inference. The buffer is only reused
+// when no other inference is still holding it.
+let lbCanvas: HTMLCanvasElement | null = null;
+let lbCtx: CanvasRenderingContext2D | null = null;
+let inputBuffer: Float32Array | null = null;
+let inputBufferBusy = false;
+const INV_255 = 1 / 255;
+
 /** Resizes image into a 640x640 letterboxed canvas, normalizes to [0,1], NCHW layout. */
-function letterboxAndNormalize(img: HTMLImageElement | HTMLVideoElement): Letterbox {
+function letterboxAndNormalize(img: HTMLImageElement | HTMLVideoElement, out: Float32Array): Letterbox {
   const srcW = "videoWidth" in img ? img.videoWidth : img.naturalWidth;
   const srcH = "videoHeight" in img ? img.videoHeight : img.naturalHeight;
 
@@ -167,25 +213,27 @@ function letterboxAndNormalize(img: HTMLImageElement | HTMLVideoElement): Letter
   const padX = Math.floor((INPUT_SIZE - newW) / 2);
   const padY = Math.floor((INPUT_SIZE - newH) / 2);
 
-  const canvas = document.createElement("canvas");
-  canvas.width = INPUT_SIZE;
-  canvas.height = INPUT_SIZE;
-  const ctx = canvas.getContext("2d")!;
+  if (!lbCanvas || !lbCtx) {
+    lbCanvas = document.createElement("canvas");
+    lbCanvas.width = INPUT_SIZE;
+    lbCanvas.height = INPUT_SIZE;
+    lbCtx = lbCanvas.getContext("2d", { willReadFrequently: true })!;
+  }
+  const ctx = lbCtx;
   ctx.fillStyle = "rgb(114,114,114)"; // standard YOLO letterbox pad color
   ctx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
   ctx.drawImage(img, padX, padY, newW, newH);
 
   const imageData = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
-  const chw = new Float32Array(3 * INPUT_SIZE * INPUT_SIZE);
   const plane = INPUT_SIZE * INPUT_SIZE;
 
-  for (let i = 0; i < plane; i++) {
-    chw[i] = imageData[i * 4] / 255;             // R
-    chw[plane + i] = imageData[i * 4 + 1] / 255;  // G
-    chw[2 * plane + i] = imageData[i * 4 + 2] / 255; // B
+  for (let i = 0, p = 0; i < plane; i++, p += 4) {
+    out[i] = imageData[p] * INV_255;             // R
+    out[plane + i] = imageData[p + 1] * INV_255; // G
+    out[2 * plane + i] = imageData[p + 2] * INV_255; // B
   }
 
-  return { data: chw, scale, padX, padY };
+  return { data: out, scale, padX, padY };
 }
 
 function iou(a: number[], b: number[]): number {
@@ -230,11 +278,24 @@ export async function detectGHS(
 
   const session = await getSession();
   const ort = await loadOrt();
-  const { data, scale, padX, padY } = letterboxAndNormalize(img);
 
-  const tensor = new ort.Tensor("float32", data, [1, 3, INPUT_SIZE, INPUT_SIZE]);
-  const outputs = await session.run({ [session.inputNames[0]]: tensor });
-  const output = outputs[session.outputNames[0]]; // [1,13,8400]
+  const shared = !inputBufferBusy;
+  const buffer = shared
+    ? (inputBuffer ??= new Float32Array(3 * INPUT_SIZE * INPUT_SIZE))
+    : new Float32Array(3 * INPUT_SIZE * INPUT_SIZE);
+  if (shared) inputBufferBusy = true;
+
+  let output: OrtTypes.Tensor;
+  let scale: number, padX: number, padY: number;
+  try {
+    const lb = letterboxAndNormalize(img, buffer);
+    ({ scale, padX, padY } = lb);
+    const tensor = new ort.Tensor("float32", lb.data, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+    const outputs = await session.run({ [session.inputNames[0]]: tensor });
+    output = outputs[session.outputNames[0]]; // [1,13,8400]
+  } finally {
+    if (shared) inputBufferBusy = false;
+  }
 
   const raw = output.data as Float32Array;
   const numAnchors = output.dims[2]; // 8400

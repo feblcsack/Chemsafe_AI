@@ -1,114 +1,112 @@
 // Service Worker for ChemSafe
-// Provides offline support and caching for better performance
+// Offline support and caching.
 
-// 1795427981893 gets replaced at BUILD TIME (see scripts/inject-sw-version.js,
-// wired into package.json's "build" script) with the current git commit SHA
-// — so the cache automatically invalidates on every deploy, with no manual
-// version bump required. If you ever see the literal text "1795427981893"
-// still in this file at runtime, the inject script didn't run — check your
-// build command.
-const CACHE_NAME = 'chemsafe-1795427981893';
-const RUNTIME_CACHE = 'chemsafe-runtime-1795427981893';
+// SW_VERSION is stamped at BUILD TIME by scripts/inject-sw-version.js (the
+// "prebuild" script): the git commit on Vercel, a timestamp locally. The
+// script rewrites this one line by pattern, so it works on every build, not
+// only on the first one. A new version clears the per-deploy caches below.
+const SW_VERSION = '__SW_VERSION__';
+const CACHE_NAME = `chemsafe-${SW_VERSION}`;
+const RUNTIME_CACHE = `chemsafe-runtime-${SW_VERSION}`;
+// Large, versioned-by-URL assets (the GHS model, the ONNX runtime from the
+// CDN) live in a cache that survives deploys, so a deploy doesn't make every
+// user download ~15 MB again. Bump this when a model file is replaced
+// under the same name.
+const ASSET_CACHE = 'chemsafe-assets-v1';
 
-// Resources to cache on install — includes the GHS model so it's already
-// warm by the time a first-time user opens the scanner, instead of only
-// starting that 12MB download on their first detectGHS() call.
-const PRECACHE_URLS = [
-  '/',
-  '/scan',
-  '/login',
-  // Must match MODEL_URL in src/lib/onnx/inference.ts (the INT8 model).
-  '/models/ghs-detector.int8.onnx',
-];
+// App shell only. The GHS model is NOT precached any more: it used to be
+// downloaded by every visitor of any page (3+ MB, also on mobile data). It
+// is cached the first time the scanner actually loads it.
+const PRECACHE_URLS = ['/', '/scan', '/login'];
 
-// Install event - precache critical resources
+const ORT_CDN = /^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@/;
+
 self.addEventListener('install', (event) => {
-  console.log('🔧 Service Worker installing...');
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      console.log('📦 Precaching critical resources');
-      return cache.addAll(PRECACHE_URLS);
-    }).then(() => {
-      return self.skipWaiting();
-    })
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(() => self.skipWaiting())
   );
 });
 
-// Activate event - clean up old caches
 self.addEventListener('activate', (event) => {
-  console.log('✅ Service Worker activated');
+  const keep = new Set([CACHE_NAME, RUNTIME_CACHE, ASSET_CACHE]);
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME && name !== RUNTIME_CACHE)
-          .map((name) => {
-            console.log('🗑️ Deleting old cache:', name);
-            return caches.delete(name);
-          })
-      );
-    }).then(() => {
-      return self.clients.claim();
-    })
+    caches.keys()
+      .then((names) => Promise.all(names.filter((n) => !keep.has(n)).map((n) => caches.delete(n))))
+      .then(() => self.clients.claim())
   );
 });
 
-// Fetch event - serve from cache, fallback to network
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  const url = new URL(request.url);
-
-  // Skip non-GET requests
-  if (request.method !== 'GET') return;
-
-  // Skip API requests (we want fresh data)
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('supabase')) {
-    return;
-  }
-
-  // Skip camera streams (always need fresh data)
-  if (url.pathname.includes('/camera/') || url.pathname.includes('/mjpeg')) {
-    return;
-  }
-
-  event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      if (cachedResponse) {
-        // Return cached response and update in background
-        event.waitUntil(
-          fetch(request).then((response) => {
-            if (response.ok) {
-              caches.open(RUNTIME_CACHE).then((cache) => {
-                cache.put(request, response.clone());
-              });
-            }
-          }).catch(() => {
-            // Network failed, cached version is being used
-          })
-        );
-        return cachedResponse;
-      }
-
-      // Not in cache, fetch from network
+// Cache-first, never revalidated: for URLs whose content never changes
+// (hashed Next.js chunks, versioned CDN files, the model).
+function cacheFirst(request, cacheName) {
+  return caches.open(cacheName).then((cache) =>
+    cache.match(request).then((hit) => {
+      if (hit) return hit;
       return fetch(request).then((response) => {
-        // Cache successful responses
-        if (response.ok) {
-          const responseToCache = response.clone();
-          caches.open(RUNTIME_CACHE).then((cache) => {
-            cache.put(request, responseToCache);
-          });
-        }
+        if (response.ok) cache.put(request, response.clone());
         return response;
-      }).catch(() => {
-        // Network failed and not in cache
-        // Return offline page for navigation requests
-        if (request.mode === 'navigate') {
-          return caches.match('/');
-        }
-        throw new Error('Network request failed and no cache available');
       });
     })
   );
+}
+
+// Network-first: pages always come fresh from the latest deploy; the cache
+// is only an offline fallback.
+function networkFirst(request) {
+  return fetch(request)
+    .then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    })
+    .catch(() => caches.match(request).then((hit) => hit || caches.match('/')));
+}
+
+// Stale-while-revalidate: other same-origin files (images, fonts, ...).
+function staleWhileRevalidate(event, request) {
+  return caches.match(request).then((hit) => {
+    const update = fetch(request).then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    });
+    if (hit) {
+      event.waitUntil(update.catch(() => {}));
+      return hit;
+    }
+    return update;
+  });
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+
+  if (ORT_CDN.test(request.url)) {
+    event.respondWith(cacheFirst(request, ASSET_CACHE));
+    return;
+  }
+  // Everything else cross-origin (the FastAPI backend, its camera streams
+  // and SSE, Supabase) always goes straight to the network.
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+
+  if (url.pathname.startsWith('/models/')) {
+    event.respondWith(cacheFirst(request, ASSET_CACHE));
+  } else if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(cacheFirst(request, RUNTIME_CACHE));
+  } else if (request.mode === 'navigate') {
+    event.respondWith(networkFirst(request));
+  } else {
+    event.respondWith(staleWhileRevalidate(event, request));
+  }
 });
 
 // Background sync for failed requests (future enhancement)

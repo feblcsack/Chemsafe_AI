@@ -20,11 +20,13 @@ Comprehensive performance optimizations implemented for seamless Railway deploym
 - **Headers**: Security and caching headers configured
 
 ### 2. Service Worker (`public/sw.js`)
-- **Offline Support**: Critical pages cached for offline access
-- **Runtime Caching**: Dynamic content cached on first load
-- **Cache Strategy**: Stale-while-revalidate for optimal performance
-- **Background Sync**: Failed requests queued for retry
-- **Push Notifications**: Ready for real-time alerts (future enhancement)
+- **Pages (navigation)**: network-first, cache only as an offline fallback, so users always get the latest deploy
+- **`/_next/static/*`**: cache-first (hashed file names never change)
+- **`/models/*` and the onnxruntime-web CDN files**: cache-first in `chemsafe-assets-v1`, a cache that survives deploys. Bump the `-v1` when a model file is replaced under the same name
+- **Other same-origin files**: stale-while-revalidate
+- **Not cached**: the FastAPI backend (API, MJPEG, SSE, WebSocket) and Supabase
+- The GHS model is **not** precached: it downloads the first time the scanner opens, not for every visitor of every page
+- `scripts/inject-sw-version.js` (prebuild) rewrites the `SW_VERSION` line on every build; keep `'__SW_VERSION__'` in the committed file
 
 ### 3. Performance Utilities (`lib/performance.ts`)
 - **Debounce/Throttle**: Optimized event handlers
@@ -36,18 +38,17 @@ Comprehensive performance optimizations implemented for seamless Railway deploym
 
 ### 4. Component-Level Optimizations
 
-#### GHS Scanner
-- Smooth bounding box transitions (grace period: 8 frames)
-- Exponential moving average for stable detection
-- Adaptive frame rate based on device
+#### GHS Scanner (`lib/onnx/inference.ts`, `components/GHSScanner.tsx`)
+- WebGPU devices load `ort.webgpu.min.js` with the **fp16** model; everything else loads `ort.min.js` with the **int8** model (WebGPU has no `ConvInteger` kernel). If the WebGPU session fails, it falls back to WASM automatically. Note: the plain `ort.min.js` bundle does not contain WebGPU at all.
+- One canvas and one input buffer are reused across inferences
+- Boxes update once per preview result and glide via a CSS transition (no 60 fps `setState` loop)
+- Preview inference pauses while the tab is hidden
 
-#### PPE Monitoring
-- Frame skipping (2-4 frames based on device)
-- Smoothed detection (grace period: 10 frames)
-- Visibility API integration (pause when tab hidden)
-- Adaptive DPR and quality
-- Desynchronized canvas rendering
-- FPS counter for monitoring
+#### PPE Monitoring (`lib/ppe/`)
+- `useDetectionSocket`: one frame in flight (the next frame is sent once the previous result arrives), capped by `NEXT_PUBLIC_PPE_MAX_FPS` (default 10). Pauses while the tab is hidden, reconnects with a fresh token, and falls back to HTTP `/camera/detect-frame` after 3 WebSocket failures
+- `overlay.ts`: canvas overlay with IoU-based box tracking, time-based easing, ResizeObserver sizing, and a rAF loop that stops when nothing is moving
+- React state receives at most ~4 updates/s (`useThrottledState`); every result goes to the canvas directly
+- IP cameras: detections arrive over SSE (`/camera/station/{id}/events`), falling back to polling `/latest` every 1 s
 
 ### 5. Image Optimizations
 - Lazy loading for all images
@@ -79,10 +80,25 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 - Query result caching
 
 ### 3. PPE Detection Performance
-- Model inference optimization
-- Frame rate limiting (backend side)
-- WebSocket connection pooling
-- Efficient video frame processing
+
+**Engine** (`ppe_engine.py`): `PPE_ENGINE=auto` uses OpenVINO (`openvino_assets/ppe.xml`) when it is available, otherwise ONNX Runtime with the FP32 model. All inference runs on a single dedicated thread pool (`PPE_INFER_WORKERS`, default 1), so several cameras queue for the CPU instead of fighting over it. The model is warmed up at startup, and `/health` reports `ppe_engine`.
+
+**Pipeline**:
+- IP camera: a reader thread keeps only the newest frame; a separate detection loop runs on the raw array (no JPEG round-trip); MJPEG is encoded lazily, downscaled to `MJPEG_MAX_WIDTH`. The video no longer freezes while the model runs.
+- Device camera: WebSocket `/camera/station/{id}/ws` (keep-latest, no backlog). `/detect-frame` remains as a fallback.
+- `ppe_events` is written only on a debounced compliant/violation transition (`ViolationDebouncer`), never once per frame.
+
+**Measured** (Intel i5-8259U, 640x480 JPEG, `backend/tools/bench_ppe.py`):
+
+| | Before | After |
+|---|---|---|
+| One frame, end-to-end (`detect()`, p50) | 287 ms (PIL + ORT quant, 2 threads) | 120 ms (cv2 + OpenVINO) |
+| Device-camera detection rate | 0.5 fps (POST every 2 s) | ~6 fps (WebSocket, ack-based) |
+| IP camera video during inference | frozen | continuous |
+
+The model is YOLO11 with its shapes fixed at 640x640 (the IR cannot be reshaped). The next large gain needs a re-export from `best.pt` at `imgsz=416/480`, or INT8 static quantization with real calibration frames (`openvino_assets/convert_ppe_int8.py`).
+
+Run `cd backend && venv/bin/python tools/bench_ppe.py --images <dir of real JPEGs>` on the deploy machine to compare engines and thread counts.
 
 ## Railway Deployment Optimizations
 
@@ -93,10 +109,16 @@ NEXT_PUBLIC_API_URL=https://your-backend.railway.app
 NODE_ENV=production
 NEXT_TELEMETRY_DISABLED=1
 
-# Backend (.env)
-RAILWAY_ENVIRONMENT=production
-WORKERS=4  # Adjust based on Railway plan
-WORKER_CLASS=uvicorn.workers.UvicornWorker
+# Backend (.env) - keep ONE uvicorn worker: camera monitors live in memory
+PPE_ENGINE=auto               # auto | openvino | onnx
+PPE_ONNX_MODEL=fp32           # fp32 | quant (ORT only)
+PPE_INFER_WORKERS=1           # parallel inferences across all cameras
+OV_NUM_THREADS=               # OpenVINO threads per inference (empty = all cores)
+ORT_INTRA_OP_THREADS=2        # ONNX Runtime threads per inference
+COMPLIANCE_CHECK_INTERVAL_S=0.2   # min gap between model runs per IP camera
+MJPEG_MAX_WIDTH=960
+MJPEG_MAX_FPS=15
+PPE_MIN_FRAME_INTERVAL_S=0    # optional rate cap for the worker WebSocket
 ```
 
 ### 2. Build Optimizations

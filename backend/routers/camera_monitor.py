@@ -5,24 +5,40 @@ Continuously pulls frames from monitoring station cameras, runs PPE
 detection, and logs compliance events. Every control endpoint is scoped to
 the caller's organization: an admin can only start, stop, restart or view
 the stations whose zone belongs to their org.
+
+Pipeline per IP camera (three independent stages, so none waits on another):
+  1. reader thread   - reads the camera continuously and keeps only the
+                       newest frame (no stale-frame backlog, no RTSP lag)
+  2. detection loop  - runs the model on the newest frame (raw array, no
+                       JPEG round-trip) and debounces violations
+  3. viewers         - MJPEG (/mjpeg) gets a lazily encoded, downscaled JPEG;
+                       detections are pushed over SSE (/events)
+Before, reading and inference shared one loop: while the model ran
+(~250 ms) no frame was read, which is what froze the MJPEG video.
+
+Browser device cameras stream frames over a WebSocket (/station/{id}/ws)
+instead of one HTTP POST per frame; /detect-frame stays as a fallback.
 """
 import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
-from fastapi import (APIRouter, BackgroundTasks, Depends, File, Form,
-                     HTTPException, Query, UploadFile)
+from fastapi import (APIRouter, Depends, File, Form,
+                     HTTPException, Query, UploadFile, WebSocket)
 from fastapi.responses import StreamingResponse
 
 from auth import AuthedUser, require_admin, require_user, user_from_token
 from db import require_db, supabase
-from ppe_engine import ppe_engine
+from ppe_engine import detect_async
+from ppe_postprocess import ViolationDebouncer
+from ws_frames import iter_latest_frames
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -32,8 +48,13 @@ logger = logging.getLogger(__name__)
 # restart can never leave two loops running for one station.
 _active_monitors: Dict[str, dict] = {}
 
-COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "1.2"))
+# Minimum seconds between two model runs on one IP camera (0 = as fast as
+# the engine allows). All cameras share one inference pool, so this caps how
+# much of the CPU a single camera can take.
+COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "0.2"))
 JPEG_ENCODE_QUALITY = int(os.getenv("JPEG_ENCODE_QUALITY", "75"))
+MJPEG_MAX_WIDTH = int(os.getenv("MJPEG_MAX_WIDTH", "960"))
+MJPEG_MAX_FPS = float(os.getenv("MJPEG_MAX_FPS", "15"))
 DETECTION_CONFIDENCE = 0.4
 MAX_FRAME_BYTES = int(os.getenv("MAX_FRAME_BYTES", str(5 * 1024 * 1024)))
 
@@ -43,48 +64,124 @@ VIOLATION_DEBOUNCE_MIN_HITS = 2
 _STATION_CACHE_TTL_S = 60.0
 _station_cache: Dict[str, tuple[float, dict]] = {}
 
+# /detect-frame: per-station debounced status, so a ppe_events row is written
+# only when a station flips compliant <-> violation, not for every frame.
+_frame_debouncers: Dict[str, ViolationDebouncer] = {}
+
+# Fire-and-forget DB writes: keep a reference so they aren't garbage-collected.
+_background: set[asyncio.Task] = set()
+
+
+def _new_debouncer() -> ViolationDebouncer:
+    return ViolationDebouncer(VIOLATION_DEBOUNCE_WINDOW, VIOLATION_DEBOUNCE_MIN_HITS)
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
 
 class CameraStreamReader:
-    """Handles reading frames from IP camera streams (MJPEG/RTSP)"""
+    """Reads an IP camera (MJPEG/RTSP/HTTP) on its own daemon thread and keeps
+    only the newest frame. cv2 reads block at the camera's frame rate, so
+    reading continuously also drains the driver buffer: consumers always get
+    a current frame, however slow they are."""
+
+    _OPEN_TIMEOUT_MS = 8000
+    _READ_TIMEOUT_MS = 8000
 
     def __init__(self, camera_url: str):
         self.camera_url = camera_url
-        self.cap: Optional[cv2.VideoCapture] = None
+        self._cond = threading.Condition()
+        self._frame: Optional[np.ndarray] = None
+        self._seq = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="camera-reader", daemon=True)
+        self._jpeg_cache: tuple[int, int, bytes] | None = None  # (seq, quality, data)
+        self._jpeg_lock = threading.Lock()
+        self.connected = False
 
-    def connect(self) -> bool:
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self, timeout: float = 3.0) -> None:
+        """Blocking: call via asyncio.to_thread."""
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout)
+
+    def _open(self) -> Optional[cv2.VideoCapture]:
         try:
-            self.cap = cv2.VideoCapture(self.camera_url)
-            if not self.cap.isOpened():
-                logger.error("Failed to open camera stream")
-                self.cap = None
-                return False
-            return True
+            cap = cv2.VideoCapture(
+                self.camera_url, cv2.CAP_ANY,
+                [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, self._OPEN_TIMEOUT_MS,
+                 cv2.CAP_PROP_READ_TIMEOUT_MSEC, self._READ_TIMEOUT_MS],
+            )
+            if not cap.isOpened():
+                cap.release()
+                return None
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # ignored by backends without it
+            return cap
         except Exception as e:
             logger.error("Error connecting to camera: %s", e)
-            return False
-
-    def read_jpeg(self) -> Optional[bytes]:
-        """Read one frame and JPEG-encode it. Both are blocking, so the
-        monitor loop runs this whole method in a worker thread."""
-        if not self.cap or not self.cap.isOpened():
-            if not self.connect():
-                return None
-        try:
-            ret, frame = self.cap.read()
-            if not ret:
-                self.disconnect()  # reconnect on the next read
-                return None
-            ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_ENCODE_QUALITY])
-            return buffer.tobytes() if ok else None
-        except Exception as e:
-            logger.error("Error reading frame: %s", e)
-            self.disconnect()
             return None
 
-    def disconnect(self):
-        if self.cap:
-            self.cap.release()
-            self.cap = None
+    def _run(self) -> None:
+        cap = None
+        backoff = 1.0
+        try:
+            while not self._stop.is_set():
+                if cap is None:
+                    cap = self._open()
+                    self.connected = cap is not None
+                    if cap is None:
+                        logger.warning("Camera unreachable, retrying in %.0fs", backoff)
+                        self._stop.wait(backoff)
+                        backoff = min(backoff * 2, 15.0)
+                        continue
+                    backoff = 1.0
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    cap.release()
+                    cap = None
+                    self.connected = False
+                    self._stop.wait(0.5)
+                    continue
+                with self._cond:
+                    self._frame = frame
+                    self._seq += 1
+                    self._cond.notify_all()
+        finally:
+            if cap is not None:
+                cap.release()
+            self.connected = False
+
+    def latest(self) -> tuple[int, Optional[np.ndarray]]:
+        with self._cond:
+            return self._seq, self._frame
+
+    def jpeg(self, quality: int) -> tuple[int, Optional[bytes]]:
+        """Newest frame as a JPEG, downscaled to MJPEG_MAX_WIDTH. Encoded only
+        on demand (when someone is watching) and at most once per frame and
+        quality, however many viewers there are. Blocking: run in a thread."""
+        seq, frame = self.latest()
+        if frame is None:
+            return seq, None
+        with self._jpeg_lock:
+            cached = self._jpeg_cache
+            if cached and cached[0] == seq and cached[1] == quality:
+                return seq, cached[2]
+            h, w = frame.shape[:2]
+            if w > MJPEG_MAX_WIDTH:
+                frame = cv2.resize(frame, (MJPEG_MAX_WIDTH, round(h * MJPEG_MAX_WIDTH / w)),
+                                   interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            if not ok:
+                return seq, None
+            data = buf.tobytes()
+            self._jpeg_cache = (seq, quality, data)
+            return seq, data
 
 
 # ── Database helpers (sync; always called via asyncio.to_thread) ─────────────
@@ -107,7 +204,7 @@ def _station_with_org(station_id: str) -> Optional[dict]:
         return hit[1]
     rows = (
         supabase.table("monitoring_stations")
-        .select("id, station_name, camera_url, zone_id, status, zones(org_id)")
+        .select("id, station_name, camera_url, zone_id, status, zones(org_id, required_ppe)")
         .eq("id", station_id)
         .limit(1)
         .execute()
@@ -116,7 +213,9 @@ def _station_with_org(station_id: str) -> Optional[dict]:
     if not rows:
         return None
     station = rows[0]
-    station["org_id"] = (station.get("zones") or {}).get("org_id")
+    zone = station.get("zones") or {}
+    station["org_id"] = zone.get("org_id")
+    station["required_ppe"] = zone.get("required_ppe") or []
     _station_cache[station_id] = (now + _STATION_CACHE_TTL_S, station)
     return station
 
@@ -149,6 +248,30 @@ def _log_ppe_events(zone_id: str, station_id: str, status: str, detections: list
         logger.error("Failed to log PPE events for zone %s: %s", zone_id, e)
 
 
+def _detection_payload(result: dict, compliant: bool, violations: list[str]) -> dict:
+    """What clients receive: debounced status (stable, matches what is
+    logged) plus this frame's raw boxes and its size for overlay scaling."""
+    return {
+        "timestamp": datetime.now().isoformat(),
+        "compliant": compliant,
+        "violations": violations,
+        "raw_violations": result["violations"],
+        "detections": result["detections"],
+        "inference_ms": result["inference_ms"],
+        "frame_w": result.get("frame_w"),
+        "frame_h": result.get("frame_h"),
+    }
+
+
+def _publish(info: dict, detection: dict) -> None:
+    """Store the latest detection and wake every SSE listener."""
+    info["last_detection"] = detection
+    event = info.get("updated")
+    info["updated"] = asyncio.Event()
+    if event:
+        event.set()
+
+
 # ── Monitor loop ─────────────────────────────────────────────────────────────
 
 async def monitor_camera_station(station_id: str, info: dict):
@@ -156,12 +279,10 @@ async def monitor_camera_station(station_id: str, info: dict):
     logger.info("Starting camera monitor for station %s", station_id)
 
     reader = CameraStreamReader(camera_url)
-    last_compliance_check = 0.0
-    last_compliant: Optional[bool] = None
-    # Only trust a violation once it shows up in a majority of the last few
-    # detection cycles, so one frame where the model briefly misses "Gloves"
-    # (motion blur, hand out of frame) doesn't flip the status.
-    recent_violation_sets: list[set] = []
+    info["reader"] = reader
+    reader.start()
+    debouncer = _new_debouncer()
+    last_seq = 0
 
     zone_required_ppe: list[str] = []
     if supabase:
@@ -172,64 +293,50 @@ async def monitor_camera_station(station_id: str, info: dict):
 
     try:
         while _active_monitors.get(station_id) is info:
-            frame_bytes = await asyncio.to_thread(reader.read_jpeg)
-            if frame_bytes is None:
+            seq, frame = reader.latest()
+            if frame is None or seq == last_seq:
+                await asyncio.sleep(0.03)  # no new frame yet
+                continue
+            last_seq = seq
+            started = time.monotonic()
+
+            try:
+                result = await detect_async(frame, DETECTION_CONFIDENCE, zone_required_ppe)
+            except Exception as e:
+                logger.error("Detection failed on station %s: %s", station_id, e)
                 await asyncio.sleep(1)
                 continue
 
-            now = time.time()
-            # Publish every frame to MJPEG viewers right away; only the
-            # (expensive) model run below is throttled.
-            info["last_frame_bytes"] = frame_bytes
-            info["last_frame_time"] = now
+            compliant, violations, changed = debouncer.update(result["violations"])
+            _publish(info, _detection_payload(result, compliant, violations))
 
-            if now - last_compliance_check < COMPLIANCE_CHECK_INTERVAL_S:
-                await asyncio.sleep(0.03)
-                continue
-            last_compliance_check = now
+            # Log only on a compliant <-> violation transition.
+            if changed and supabase:
+                _spawn(asyncio.to_thread(
+                    _log_ppe_events, zone_id, station_id,
+                    "compliant" if compliant else "violation", result["detections"],
+                ))
 
-            result = await asyncio.to_thread(
-                ppe_engine.detect, frame_bytes, DETECTION_CONFIDENCE, zone_required_ppe
-            )
-
-            recent_violation_sets.append(set(result["violations"]))
-            if len(recent_violation_sets) > VIOLATION_DEBOUNCE_WINDOW:
-                recent_violation_sets.pop(0)
-            votes: Dict[str, int] = {}
-            for vset in recent_violation_sets:
-                for v in vset:
-                    votes[v] = votes.get(v, 0) + 1
-            violations = [v for v, hits in votes.items() if hits >= VIOLATION_DEBOUNCE_MIN_HITS]
-            compliant = len(violations) == 0
-
-            info["last_detection"] = {
-                "timestamp": datetime.now().isoformat(),
-                "compliant": compliant,
-                "violations": violations,
-                "detections": result["detections"],
-                "inference_ms": result["inference_ms"],
-            }
-
-            # Log only on a compliant <-> violation transition. The worker
-            # lookup used to run on every cycle (~1/s) even when nothing was
-            # written; it now happens only when a row is actually logged.
-            if compliant != last_compliant:
-                last_compliant = compliant
-                if supabase:
-                    await asyncio.to_thread(
-                        _log_ppe_events, zone_id, station_id,
-                        "compliant" if compliant else "violation", result["detections"],
-                    )
+            remaining = COMPLIANCE_CHECK_INTERVAL_S - (time.monotonic() - started)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
 
     except asyncio.CancelledError:
         logger.info("Camera monitor for station %s cancelled", station_id)
     except Exception as e:
         logger.error("Error in camera monitor %s: %s", station_id, e)
     finally:
-        await asyncio.to_thread(reader.disconnect)
+        await asyncio.to_thread(reader.stop)
         if _active_monitors.get(station_id) is info:
             del _active_monitors[station_id]
+        _wake_listeners(info)
         logger.info("Camera monitor for station %s stopped", station_id)
+
+
+def _wake_listeners(info: dict) -> None:
+    event = info.get("updated")
+    if event:
+        event.set()
 
 
 def _start_monitor(station: dict, org_id: str) -> bool:
@@ -245,8 +352,8 @@ def _start_monitor(station: dict, org_id: str) -> bool:
         "org_id": org_id,
         "started_at": datetime.now().isoformat(),
         "last_detection": None,
-        "last_frame_bytes": None,
-        "last_frame_time": 0,
+        "reader": None,
+        "updated": asyncio.Event(),
     }
     _active_monitors[station_id] = info
     info["task"] = asyncio.create_task(monitor_camera_station(station_id, info))
@@ -257,6 +364,7 @@ async def _stop_monitor(station_id: str) -> bool:
     info = _active_monitors.pop(station_id, None)
     if not info:
         return False
+    _wake_listeners(info)
     task = info.get("task")
     if task and not task.done():
         task.cancel()
@@ -342,6 +450,7 @@ async def get_monitoring_status(admin: AuthedUser = Depends(require_admin)):
             "station_name": info["station_name"],
             "started_at": info["started_at"],
             "is_running": bool(info.get("task") and not info["task"].done()),
+            "camera_connected": bool(info.get("reader") and info["reader"].connected),
             "last_detection": info.get("last_detection"),
         }
         for station_id, info in _active_monitors.items()
@@ -352,13 +461,13 @@ async def get_monitoring_status(admin: AuthedUser = Depends(require_admin)):
 
 @router.post("/detect-frame")
 async def detect_frame(
-    background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     station_id: str = Form(...),
     required_ppe: str = Form("[]"),
     user: AuthedUser = Depends(require_user),
 ):
-    """PPE detection on one uploaded frame (browser device cameras)."""
+    """PPE detection on one uploaded frame. Fallback for browser device
+    cameras; the WebSocket at /station/{id}/ws is the fast path."""
     try:
         required_ppe_list: List[str] = json.loads(required_ppe)
         if not isinstance(required_ppe_list, list):
@@ -380,21 +489,25 @@ async def detect_frame(
             logger.warning("Failed to fetch station %s: %s", station_id, e)
         if not station or station.get("org_id") != user.org_id:
             raise HTTPException(status_code=404, detail="Station not found")
+        # The zone's own requirements win over what the client sent.
+        required_ppe_list = station.get("required_ppe") or required_ppe_list
 
     try:
-        result = await asyncio.to_thread(
-            ppe_engine.detect, image_bytes, DETECTION_CONFIDENCE, required_ppe_list
-        )
+        result = await detect_async(image_bytes, DETECTION_CONFIDENCE, required_ppe_list)
     except Exception as e:
         logger.error("Error detecting frame: %s", e)
         raise HTTPException(status_code=422, detail="Frame could not be processed")
 
-    # Logged after the response is sent, as one batched insert.
-    if station and station.get("zone_id"):
-        status = "compliant" if result["compliant"] else "violation"
-        background_tasks.add_task(
-            _log_ppe_events, station["zone_id"], station_id, status, result["detections"]
-        )
+    # Log only when this station's debounced status flips. This used to
+    # insert a row per worker for EVERY frame, which loaded the database and
+    # flooded the admin dashboard with realtime events.
+    debouncer = _frame_debouncers.setdefault(station_id, _new_debouncer())
+    compliant, _, changed = debouncer.update(result["violations"])
+    if changed and station and station.get("zone_id"):
+        _spawn(asyncio.to_thread(
+            _log_ppe_events, station["zone_id"], station_id,
+            "compliant" if compliant else "violation", result["detections"],
+        ))
 
     return {
         "timestamp": datetime.now().isoformat(),
@@ -402,7 +515,63 @@ async def detect_frame(
         "violations": result["violations"],
         "detections": result["detections"],
         "inference_ms": result["inference_ms"],
+        "frame_w": result.get("frame_w"),
+        "frame_h": result.get("frame_h"),
     }
+
+
+@router.websocket("/station/{station_id}/ws")
+async def station_stream(websocket: WebSocket, station_id: str):
+    """
+    Device-camera detection stream. The browser sends JPEG frames as binary
+    messages and gets one JSON result per processed frame. Clients send the
+    next frame after the previous result arrives; if they send faster, only
+    the newest waiting frame is processed (no backlog).
+
+    Browsers cannot set headers on a WebSocket, so the Supabase access token
+    is passed as `?token=`. Closes with 1008 when the caller may not use the
+    station.
+    """
+    try:
+        user = await user_from_token(websocket.query_params.get("token"))
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+
+    station = None
+    required_ppe: list[str] = []
+    if supabase:
+        try:
+            station = await asyncio.to_thread(_station_with_org, station_id)
+        except Exception as e:
+            logger.warning("Failed to fetch station %s: %s", station_id, e)
+        if not station or station.get("org_id") != user.org_id:
+            await websocket.close(code=1008)
+            return
+        required_ppe = station.get("required_ppe") or []
+
+    await websocket.accept()
+    debouncer = _new_debouncer()
+    zone_id = station.get("zone_id") if station else None
+
+    try:
+        async for frame in iter_latest_frames(websocket, MAX_FRAME_BYTES):
+            try:
+                result = await detect_async(frame, DETECTION_CONFIDENCE, required_ppe)
+            except Exception:
+                await websocket.send_json({"error": "undecodable_frame"})
+                continue  # keep the stream alive
+
+            compliant, violations, changed = debouncer.update(result["violations"])
+            await websocket.send_json(_detection_payload(result, compliant, violations))
+
+            if changed and zone_id:
+                _spawn(asyncio.to_thread(
+                    _log_ppe_events, zone_id, station_id,
+                    "compliant" if compliant else "violation", result["detections"],
+                ))
+    except Exception:
+        pass  # client went away mid-send
 
 
 @router.get("/station/{station_id}/latest")
@@ -413,12 +582,35 @@ async def get_latest_detection(station_id: str, user: AuthedUser = Depends(requi
     return detection
 
 
-def _recompress(frame_data: bytes, quality: int) -> bytes:
-    img = cv2.imdecode(np.frombuffer(frame_data, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        return frame_data
-    ok, buffer = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
-    return buffer.tobytes() if ok else frame_data
+@router.get("/station/{station_id}/events")
+async def stream_detections(
+    station_id: str,
+    token: str | None = Query(default=None, description="Supabase access token (EventSource cannot send headers)"),
+):
+    """Server-Sent Events: pushes each new detection of an IP-camera station
+    the moment it exists, instead of the client polling /latest."""
+    user = await user_from_token(token)
+    info = _monitor_for(station_id, user)
+
+    async def generate():
+        last = None
+        yield "retry: 3000\n\n"
+        while _active_monitors.get(station_id) is info:
+            event = info.setdefault("updated", asyncio.Event())
+            detection = info.get("last_detection")
+            if detection is not None and detection is not last:
+                last = detection
+                yield f"data: {json.dumps(detection)}\n\n"
+            try:
+                await asyncio.wait_for(event.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ": keep-alive\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/station/{station_id}/mjpeg")
@@ -427,22 +619,25 @@ async def stream_mjpeg(
     quality: int = 75,
     token: str | None = Query(default=None, description="Supabase access token (an <img> cannot send headers)"),
 ):
-    """MJPEG proxy stream for IP cameras. `quality` is clamped to 50-95."""
+    """MJPEG proxy stream for IP cameras. `quality` is clamped to 50-95.
+    Frames are downscaled to MJPEG_MAX_WIDTH and paced to MJPEG_MAX_FPS."""
     user = await user_from_token(token)
     info = _monitor_for(station_id, user)
     quality = max(50, min(quality, 95))
+    min_gap = 1.0 / max(MJPEG_MAX_FPS, 1.0)
 
     async def generate_mjpeg():
-        last_sent = None
+        last_seq = None
         try:
             while _active_monitors.get(station_id) is info:
-                frame_data = info.get("last_frame_bytes")
-                if frame_data and frame_data is not last_sent:
-                    last_sent = frame_data
-                    if quality < JPEG_ENCODE_QUALITY:
-                        frame_data = await asyncio.to_thread(_recompress, frame_data, quality)
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame_data + b"\r\n"
-                await asyncio.sleep(0.05)  # 20fps max
+                started = time.monotonic()
+                reader: Optional[CameraStreamReader] = info.get("reader")
+                if reader is not None and reader.latest()[0] != last_seq:
+                    seq, data = await asyncio.to_thread(reader.jpeg, quality)
+                    if data:
+                        last_seq = seq
+                        yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + data + b"\r\n"
+                await asyncio.sleep(max(0.0, min_gap - (time.monotonic() - started)))
         except asyncio.CancelledError:
             pass
 

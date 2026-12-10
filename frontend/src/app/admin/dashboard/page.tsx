@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sileo } from "sileo";
 import { createClient } from "@/lib/supabase/client";
 import { resolveCurrentUserContext } from "@/lib/supabase/userContext";
@@ -21,8 +21,8 @@ interface WorkerZoneRow {
   profiles: { name: string | null } | null;
 }
 
-/** Coalesce bursts of realtime events (a device camera logs ~1 event/s). */
-const RELOAD_DEBOUNCE_MS = 2000;
+/** Coalesce bursts of realtime events: at most one reload per this window. */
+const RELOAD_THROTTLE_MS = 2000;
 /** Chart window. */
 const DAYS = 14;
 const EVENT_CAP = 5000;
@@ -67,7 +67,10 @@ export default function AdminDashboard() {
     // Analytics does not depend on the zone list: start it in parallel.
     const analyticsPromise = apiJson<Analytics>(`/admin/analytics/org/${orgId}`).catch(() => null);
 
-    const { data: zoneData } = await supabase.from("zones").select("*").eq("org_id", orgId);
+    const { data: zoneData } = await supabase
+      .from("zones")
+      .select("id, name, hazard_types, required_ppe")
+      .eq("org_id", orgId);
     const zoneList: Zone[] = zoneData || [];
     setZones(zoneList);
     zoneIdsRef.current = new Set(zoneList.map((z) => z.id));
@@ -105,25 +108,52 @@ export default function AdminDashboard() {
     setLoaded(true);
   }, []);
 
+  // Only the overview shows this data; other sections skip realtime reloads
+  // and catch up once when the overview is opened again.
+  const sectionRef = useRef(section);
+  const staleRef = useRef(false);
+  useEffect(() => {
+    sectionRef.current = section;
+    if (section === "overview" && staleRef.current) {
+      staleRef.current = false;
+      void loadDashboardData();
+    }
+  }, [section, loadDashboardData]);
+
   useEffect(() => {
     loadDashboardData();
 
+    // Throttle, not debounce: with a camera logging steadily, a debounce
+    // that restarts on every event could postpone the reload indefinitely.
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleReload = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(loadDashboardData, RELOAD_DEBOUNCE_MS);
+      if (sectionRef.current !== "overview") {
+        staleRef.current = true;
+        return;
+      }
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void loadDashboardData();
+      }, RELOAD_THROTTLE_MS);
     };
+    // Realtime is not org-filtered: only react to this org's zones.
+    const isOurZone = (zoneId?: string) => !!zoneId && zoneIdsRef.current.has(zoneId);
     const lastToast = new Map<string, number>();
 
     const supabase = createClient();
     const channel = supabase
       .channel("admin-dashboard")
-      .on("postgres_changes", { event: "*", schema: "public", table: "worker_zone_map" }, scheduleReload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "worker_zone_map" }, (payload) => {
+        const row = (payload.new ?? payload.old) as { zone_id?: string } | null;
+        // DELETE payloads may carry only the primary key: reload to be safe.
+        if (!row?.zone_id || isOurZone(row.zone_id)) scheduleReload();
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "ppe_events" }, (payload) => {
-        scheduleReload();
         const e = payload.new as { worker_id?: string; zone_id?: string; compliance_status?: string };
-        // Realtime is not org-filtered: only react to this org's zones.
-        if (e.compliance_status !== "violation" || !e.zone_id || !zoneIdsRef.current.has(e.zone_id)) return;
+        if (!isOurZone(e.zone_id)) return;
+        scheduleReload();
+        if (e.compliance_status !== "violation" || !e.zone_id) return;
         const key = e.worker_id ?? e.zone_id;
         const now = Date.now();
         if (now - (lastToast.get(key) ?? 0) < TOAST_COOLDOWN_MS) return;
@@ -153,6 +183,10 @@ export default function AdminDashboard() {
     });
   }
 
+  // Chart aggregation walks up to EVENT_CAP rows: only redo it when the data changes.
+  const trend = useMemo(() => dailySeries(events, DAYS), [events]);
+  const heat = useMemo(() => violationHeat(events, zones, DAYS), [events, zones]);
+
   const copy = section === "overview" ? null : SECTION_COPY[section];
 
   return (
@@ -171,8 +205,8 @@ export default function AdminDashboard() {
           zones={zones}
           activeWorkers={activeWorkers}
           analytics={analytics}
-          trend={dailySeries(events, DAYS)}
-          heat={violationHeat(events, zones, DAYS)}
+          trend={trend}
+          heat={heat}
           eventsCapped={events.length >= EVENT_CAP}
           days={DAYS}
           onRefresh={refresh}

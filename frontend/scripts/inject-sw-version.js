@@ -1,6 +1,6 @@
 /**
  * Runs BEFORE `next build` (wired in as the "prebuild" script in
- * package.json). Replaces the __SW_VERSION__ placeholder in public/sw.js
+ * package.json). Rewrites the SW_VERSION line in public/sw.js
  * with an identifier that changes on every deploy, so the service worker's
  * CACHE_NAME/RUNTIME_CACHE change automatically and old cached assets get
  * cleared in the `activate` handler — no manual version bump needed.
@@ -20,13 +20,14 @@ const SW_PATH = path.join(__dirname, "..", "public", "sw.js");
 const version = (process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7) || String(Date.now());
 
 const original = fs.readFileSync(SW_PATH, "utf8");
-const updated = original.split("__SW_VERSION__").join(version);
+// Rewrite the SW_VERSION line by pattern rather than a one-time placeholder:
+// the old placeholder got replaced in the committed file once, and every
+// later build then silently kept that same version (stale caches forever).
+const VERSION_LINE = /const SW_VERSION = '[^']*';/;
+const updated = original.replace(VERSION_LINE, `const SW_VERSION = '${version}';`);
 
-if (updated === original) {
-  console.warn(
-    `[inject-sw-version] WARNING: no __SW_VERSION__ placeholder found in ${SW_PATH}. ` +
-      "Did someone already replace it, or was the placeholder text changed?"
-  );
+if (!VERSION_LINE.test(original)) {
+  console.warn(`[inject-sw-version] WARNING: no SW_VERSION line found in ${SW_PATH}.`);
 } else {
   fs.writeFileSync(SW_PATH, updated, "utf8");
   console.log(`[inject-sw-version] Stamped public/sw.js with version "${version}"`);

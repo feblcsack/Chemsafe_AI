@@ -1,22 +1,25 @@
 "use client";
 
+/**
+ * IP-camera station view: the backend's MJPEG proxy as an <img>, with live
+ * PPE boxes on a canvas overlay.
+ *
+ * Detections are pushed by the backend over Server-Sent Events
+ * (/camera/station/{id}/events) the moment each one exists. It used to poll
+ * /latest every 3 s while the video ran at up to 20 fps, so boxes lagged
+ * seconds behind the picture. If SSE keeps failing, it falls back to
+ * polling every second.
+ */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, CheckCircle2, Shield } from "lucide-react";
 import { API_URL, apiFetch, getAccessToken, withToken } from "@/lib/api";
+import { createPPEOverlay, type PPEOverlay } from "@/lib/ppe/overlay";
+import { useThrottledState } from "@/lib/ppe/useDetectionSocket";
+import { PPE_CLASSES, type PPEResult } from "@/lib/ppe/types";
 
-interface PPEDetection {
-  timestamp: string;
-  compliant: boolean;
-  violations: string[];
-  detections: Array<{
-    class: string;
-    confidence: number;
-    box: number[];
-  }>;
-  inference_ms: number;
-}
+type PPEDetection = PPEResult & { timestamp: string };
 
 interface CameraPPEOverlayProps {
   stationId: string;
@@ -25,14 +28,18 @@ interface CameraPPEOverlayProps {
   requiredPPE?: string[];
 }
 
-export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, requiredPPE = [] }: CameraPPEOverlayProps) {
-  const [detection, setDetection] = useState<PPEDetection | null>(null);
+const NO_PPE: string[] = [];
+const MAX_SSE_FAILURES = 3;
+const POLL_MS = 1000;
+
+export default function CameraPPEOverlay({ stationId, stationName, requiredPPE = NO_PPE }: CameraPPEOverlayProps) {
+  const [detection, pushDetection] = useThrottledState<PPEDetection | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  
-  // Adaptive quality based on connection speed
+  const overlayRef = useRef<PPEOverlay | null>(null);
+
   // Lower JPEG quality on slow connections. Read once at mount; this
   // component only renders client-side, after the monitoring data loads.
   const [streamQuality] = useState(() => {
@@ -53,138 +60,109 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
     ? withToken(`${API_URL}/camera/station/${stationId}/mjpeg?quality=${streamQuality}`, token)
     : null;
 
-  // Throttled draw with frame skipping for performance
-  const drawOverlayThrottled = useCallback(() => {
-    const image = imageRef.current;
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!image || !canvas || !detection || !image.naturalWidth || !image.naturalHeight) return;
-
-    const container = canvas.getBoundingClientRect();
-    if (container.width === 0 || container.height === 0) return;
-
-    // Use lower DPR on slower devices to improve performance
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(container.width * dpr);
-    canvas.height = Math.round(container.height * dpr);
-
-    const ctx = canvas.getContext("2d", { alpha: false }); // Disable alpha for better performance
-    if (!ctx) return;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, container.width, container.height);
-
-    // Match the displayed <img> geometry (object-cover inside an aspect-video box).
-    const scale = Math.max(container.width / image.naturalWidth, container.height / image.naturalHeight);
-    const drawnWidth = image.naturalWidth * scale;
-    const drawnHeight = image.naturalHeight * scale;
-    const offsetX = (container.width - drawnWidth) / 2;
-    const offsetY = (container.height - drawnHeight) / 2;
-
-    detection.detections.forEach((det) => {
-      const [x1, y1, x2, y2] = det.box;
-      const left = offsetX + x1 * scale;
-      const top = offsetY + y1 * scale;
-      const width = (x2 - x1) * scale;
-      const height = (y2 - y1) * scale;
-      const isViolation = det.class.startsWith("no_");
-
-      ctx.strokeStyle = isViolation ? "rgba(239, 68, 68, 0.95)" : "rgba(34, 197, 94, 0.95)";
-      ctx.fillStyle = isViolation ? "rgba(239, 68, 68, 0.12)" : "rgba(34, 197, 94, 0.12)";
-      ctx.lineWidth = 2;
-      ctx.fillRect(left, top, width, height);
-      ctx.strokeRect(left, top, width, height);
-
-      const label = `${det.class.replace(/_/g, " ")} ${Math.round(det.confidence * 100)}%`;
-      ctx.font = "bold 10px ui-sans-serif, system-ui, sans-serif";
-      const textWidth = ctx.measureText(label).width;
-      const labelPaddingX = 6;
-      const labelHeight = 16;
-      const labelTop = Math.max(0, top - labelHeight - 4);
-      const labelWidth = textWidth + labelPaddingX * 2;
-
-      ctx.fillStyle = isViolation ? "rgba(239, 68, 68, 0.95)" : "rgba(34, 197, 94, 0.95)";
-      ctx.fillRect(left, labelTop, labelWidth, labelHeight);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(label, left + labelPaddingX, labelTop + 11);
+    if (!canvas) return;
+    const overlay = createPPEOverlay(canvas, {
+      fallbackFrameSize: () => {
+        const img = imageRef.current;
+        return img?.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null;
+      },
     });
-  }, [detection]);
+    overlayRef.current = overlay;
+    return () => {
+      overlay.destroy();
+      overlayRef.current = null;
+    };
+  }, []);
 
-  const drawOverlay = drawOverlayThrottled;
+  const receive = useCallback(
+    (data: PPEDetection) => {
+      overlayRef.current?.update(data);
+      pushDetection(data);
+      setError(null);
+      setLoading(false);
+    },
+    [pushDetection]
+  );
+
+  // ─── Detections: SSE, falling back to polling ─────────────────────────────
 
   useEffect(() => {
-    // Optimized polling - only when tab is visible
-    let interval: NodeJS.Timeout | null = null;
-    
-    const startPolling = () => {
-      if (interval) return;
-      
-      interval = setInterval(async () => {
+    let disposed = false;
+    let source: EventSource | null = null;
+    let failures = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    async function poll() {
+      if (document.hidden) return;
       try {
-        const response = await apiFetch(`/camera/station/${stationId}/latest`);
-        
-        if (response.ok) {
-          const data = await response.json();
-          setDetection(data);
-          setError(null);
-          setLoading(false);
-        } else if (response.status === 404) {
-          // No detection data yet
+        const res = await apiFetch(`/camera/station/${stationId}/latest`);
+        if (disposed) return;
+        if (res.ok) receive(await res.json());
+        else if (res.status === 404) {
           setError("Waiting for detection data...");
           setLoading(false);
         } else {
           setError("Failed to load detection data");
           setLoading(false);
         }
-      } catch (err) {
-        setError("Connection error");
-        setLoading(false);
-      }
-    }, 3000); // Increased to 3s to reduce load
-    };
-    
-    // Start polling immediately
-    startPolling();
-    
-    // Pause polling when tab hidden (major performance win!)
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        if (interval) {
-          clearInterval(interval);
-          interval = null;
+      } catch {
+        if (!disposed) {
+          setError("Connection error");
+          setLoading(false);
         }
-      } else {
-        startPolling();
       }
-    };
-    
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
-    return () => {
-      if (interval) clearInterval(interval);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [stationId]);
+    function startPolling() {
+      if (pollTimer || disposed) return;
+      void poll();
+      pollTimer = setInterval(poll, POLL_MS);
+    }
 
-  useEffect(() => {
-    // Debounced resize handler
-    let resizeTimeout: NodeJS.Timeout;
-    const handleResize = () => {
-      clearTimeout(resizeTimeout);
-      resizeTimeout = setTimeout(drawOverlay, 100);
-    };
-    
-    drawOverlay();
-    window.addEventListener("resize", handleResize);
+    async function connect() {
+      retryTimer = null;
+      const fresh = await getAccessToken(); // a new token on every reconnect
+      if (disposed) return;
+      const es = new EventSource(withToken(`${API_URL}/camera/station/${stationId}/events`, fresh));
+      source = es;
+      es.onopen = () => {
+        failures = 0;
+      };
+      es.onmessage = (ev) => {
+        try {
+          receive(JSON.parse(ev.data));
+        } catch {
+          /* malformed event: ignore */
+        }
+      };
+      es.onerror = () => {
+        // Close and reconnect ourselves: the browser's own retry would
+        // reuse the old URL, and with it a possibly expired token.
+        es.close();
+        if (disposed || source !== es) return;
+        source = null;
+        failures += 1;
+        if (failures >= MAX_SSE_FAILURES) startPolling();
+        else retryTimer = setTimeout(connect, 1000 * failures);
+      };
+    }
+
+    void connect();
     return () => {
-      window.removeEventListener("resize", handleResize);
-      clearTimeout(resizeTimeout);
+      disposed = true;
+      source?.close();
+      if (retryTimer) clearTimeout(retryTimer);
+      if (pollTimer) clearInterval(pollTimer);
     };
-  }, [drawOverlay]);
+  }, [stationId, receive]);
 
   const getDetectedPPE = () => {
     if (!detection) return [];
     return detection.detections
-      .filter(d => ['Helmet', 'Gloves', 'Vest', 'Boots', 'Goggles'].includes(d.class))
+      .filter(d => PPE_CLASSES.has(d.class))
       .map(d => d.class);
   };
 
@@ -214,7 +192,6 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
           onLoad={() => {
             setLoading(false);
             setError(null);
-            drawOverlay();
           }}
           onError={(e) => {
             console.error("Failed to load camera stream");
@@ -224,7 +201,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
           }}
         />
 
-        <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
+        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full pointer-events-none" />
         
         {/* LIVE Badge */}
         <div className="absolute top-2 left-2 bg-hazard text-on-hazard text-xs px-2 py-1 rounded flex items-center gap-1">
@@ -301,7 +278,7 @@ export default function CameraPPEOverlay({ stationId, stationName, cameraUrl, re
                       key={idx}
                       variant={
                         det.class === 'Person' ? 'default' :
-                        ['Helmet', 'Gloves', 'Vest', 'Boots', 'Goggles'].includes(det.class) ? 'safe' :
+                        PPE_CLASSES.has(det.class) ? 'safe' :
                         det.class.startsWith('no_') ? 'danger' : 'muted'
                       }
                       className="text-xs"

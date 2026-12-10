@@ -23,112 +23,65 @@ export default function SystemStatus() {
     runSystemChecks();
   }, []);
 
+  // The four checks are independent: run them (and the per-table probes)
+  // in parallel instead of nine round-trips one after another.
   async function runSystemChecks() {
     setChecking(true);
-    const newChecks: SystemCheck[] = [];
+    const supabase = createClient();
+    const fail = (name: string, message: string, error: unknown): SystemCheck => ({
+      name,
+      status: "error",
+      message,
+      details: error instanceof Error ? error.message : (error as { message?: string })?.message ?? "Unknown error",
+    });
 
-    // 1. Check Supabase connection
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase.from("profiles").select("count").limit(1);
-      if (error) throw error;
-      newChecks.push({
-        name: "Supabase Database",
-        status: "success",
-        message: "Connected successfully"
-      });
-    } catch (error) {
-      newChecks.push({
-        name: "Supabase Database",
-        status: "error",
-        message: "Connection failed",
-        details: error instanceof Error ? error.message : "Unknown error"
-      });
-    }
-
-    // 2. Check user authentication
-    try {
-      const context = await resolveCurrentUserContext();
-      if (context.user) {
-        newChecks.push({
-          name: "User Authentication",
-          status: "success",
-          message: `Authenticated as ${context.user.email} (${context.role})`
-        });
-      } else {
-        newChecks.push({
-          name: "User Authentication",
-          status: "warning",
-          message: "Not authenticated"
-        });
+    const database = async (): Promise<SystemCheck> => {
+      try {
+        const { error } = await supabase.from("profiles").select("id", { count: "exact", head: true });
+        if (error) throw error;
+        return { name: "Supabase Database", status: "success", message: "Connected successfully" };
+      } catch (error) {
+        return fail("Supabase Database", "Connection failed", error);
       }
-    } catch (error) {
-      newChecks.push({
-        name: "User Authentication",
-        status: "error",
-        message: "Auth check failed",
-        details: error instanceof Error ? error.message : "Unknown error"
-      });
-    }
+    };
 
-    // 3. Check backend API
-    try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-      if (!apiUrl) {
-        throw new Error("NEXT_PUBLIC_API_URL not configured");
+    const auth = async (): Promise<SystemCheck> => {
+      try {
+        const context = await resolveCurrentUserContext();
+        return context.user
+          ? { name: "User Authentication", status: "success", message: `Authenticated as ${context.user.email} (${context.role})` }
+          : { name: "User Authentication", status: "warning", message: "Not authenticated" };
+      } catch (error) {
+        return fail("User Authentication", "Auth check failed", error);
       }
+    };
 
-      const response = await fetch(`${apiUrl}/health`, {
-        method: "GET",
-        signal: AbortSignal.timeout(5000) // 5 second timeout
-      });
-
-      if (response.ok) {
-        newChecks.push({
-          name: "Backend API",
-          status: "success",
-          message: `Connected to ${apiUrl}`
-        });
-      } else {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    const backend = async (): Promise<SystemCheck> => {
+      try {
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+        if (!apiUrl) throw new Error("NEXT_PUBLIC_API_URL not configured");
+        const response = await fetch(`${apiUrl}/health`, { signal: AbortSignal.timeout(5000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        return { name: "Backend API", status: "success", message: `Connected to ${apiUrl}` };
+      } catch (error) {
+        return fail("Backend API", "API connection failed", error);
       }
-    } catch (error) {
-      newChecks.push({
-        name: "Backend API",
-        status: "error",
-        message: "API connection failed",
-        details: error instanceof Error ? error.message : "Unknown error"
-      });
-    }
+    };
 
-    // 4. Check required tables
-    try {
-      const supabase = createClient();
-      const tables = ['zones', 'worker_zone_map', 'ppe_events', 'workplace_scans', 'worker_alerts', 'monitoring_stations'];
+    const schema = async (): Promise<SystemCheck> => {
+      const tables = ["zones", "worker_zone_map", "ppe_events", "workplace_scans", "worker_alerts", "monitoring_stations"];
+      // head: true returns no rows. Supabase reports a missing table as an
+      // `error` in the result rather than throwing, so check that field.
+      const results = await Promise.all(
+        tables.map((table) => supabase.from(table).select("*", { count: "exact", head: true }).then((r) => ({ table, error: r.error })))
+      );
+      const missing = results.filter((r) => r.error).map((r) => r.table);
+      return missing.length
+        ? { name: "Database Schema", status: "error", message: "Schema check failed", details: `Missing or inaccessible: ${missing.join(", ")}` }
+        : { name: "Database Schema", status: "success", message: "All required tables exist" };
+    };
 
-      for (const table of tables) {
-        try {
-          await supabase.from(table).select("count").limit(1);
-        } catch (error) {
-          throw new Error(`Table "${table}" missing or inaccessible`);
-        }
-      }
-
-      newChecks.push({
-        name: "Database Schema",
-        status: "success",
-        message: "All required tables exist"
-      });
-    } catch (error) {
-      newChecks.push({
-        name: "Database Schema",
-        status: "error",
-        message: "Schema check failed",
-        details: error instanceof Error ? error.message : "Unknown error"
-      });
-    }
-
-    setChecks(newChecks);
+    setChecks(await Promise.all([database(), auth(), backend(), schema()]));
     setChecking(false);
   }
 

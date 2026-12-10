@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
-import { Html5Qrcode } from "html5-qrcode";
+// Type only: the library itself (~370 kB) loads when the scanner opens.
+import type { Html5Qrcode } from "html5-qrcode";
 import { sileo } from "sileo";
 import {
   AlertOctagon,
@@ -82,6 +84,9 @@ export default function WorkerDashboard() {
   const qrContainerRef = useRef<HTMLDivElement>(null);
   const qrRef = useRef<Html5Qrcode | null>(null);
   const qrStoppingRef = useRef(false);
+  // The signed-in worker, verified once on load (getUser() is a network
+  // round-trip; it used to run again on every check-in and check-out).
+  const workerIdRef = useRef<string | null>(null);
 
   // ── Initial load ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -93,6 +98,7 @@ export default function WorkerDashboard() {
         return;
       }
       setWorkerId(user.id);
+      workerIdRef.current = user.id;
 
       // Independent reads, in parallel.
       const [{ data: profile }, { data: assignment }, { data: recent }] = await Promise.all([
@@ -175,21 +181,28 @@ export default function WorkerDashboard() {
     setCheckingIn(true);
     const work = async () => {
       const supabase = createClient();
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) throw new Error("Your session has expired. Sign in again.");
+      let userId = workerIdRef.current;
+      if (!userId) {
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError || !user) throw new Error("Your session has expired. Sign in again.");
+        userId = workerIdRef.current = user.id;
+      }
 
-      // Clean slate: one active check-in per worker.
-      await supabase.from("worker_zone_map").delete().eq("worker_id", user.id);
-      await new Promise((r) => setTimeout(r, 100));
+      // Zone details don't depend on the check-in write: fetch in parallel.
+      const zonePromise = apiJson<Zone>(`/zones/${zoneId}`, {}, "Zone details could not be loaded.");
+      zonePromise.catch(() => {}); // handled below; avoid an unhandled rejection meanwhile
 
+      // Clean slate: one active check-in per worker. The awaited delete has
+      // committed before the insert starts, so no pause is needed in between.
+      await supabase.from("worker_zone_map").delete().eq("worker_id", userId);
       const { error: insertError } = await supabase
         .from("worker_zone_map")
-        .insert({ worker_id: user.id, zone_id: zoneId, checked_in_at: new Date().toISOString() })
+        .insert({ worker_id: userId, zone_id: zoneId, checked_in_at: new Date().toISOString() })
         .select()
         .single();
       if (insertError) throw new Error("That QR code isn't a valid zone, or check-in was refused.");
 
-      return apiJson<Zone>(`/zones/${zoneId}`, {}, "Zone details could not be loaded.");
+      return zonePromise;
     };
     try {
       const zoneData = await sileo.promise(work(), {
@@ -214,9 +227,13 @@ export default function WorkerDashboard() {
 
   async function checkOut() {
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { error } = await supabase.from("worker_zone_map").delete().eq("worker_id", user.id);
+    let userId = workerIdRef.current;
+    if (!userId) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      userId = user.id;
+    }
+    const { error } = await supabase.from("worker_zone_map").delete().eq("worker_id", userId);
     if (error) {
       sileo.error({ title: "Check-out failed", description: "Try again in a moment." });
       return;
@@ -276,22 +293,26 @@ export default function WorkerDashboard() {
 
   useEffect(() => {
     if (!scanning || !qrContainerRef.current || qrRef.current) return;
-    const scanner = new Html5Qrcode(qrContainerRef.current.id);
-    qrRef.current = scanner;
+    const containerId = qrContainerRef.current.id;
     let cancelled = false;
 
-    scanner
-      .start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: 250 },
-        async (decodedText) => {
-          if (cancelled) return;
-          await stopScanner();
-          setScanning(false);
-          await joinZoneById(decodedText);
-        },
-        () => {}
-      )
+    import("html5-qrcode")
+      .then(({ Html5Qrcode }) => {
+        if (cancelled || qrRef.current) return;
+        const scanner = new Html5Qrcode(containerId);
+        qrRef.current = scanner;
+        return scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: 250 },
+          async (decodedText) => {
+            if (cancelled) return;
+            await stopScanner();
+            setScanning(false);
+            await joinZoneById(decodedText);
+          },
+          () => {}
+        );
+      })
       .catch(() => {
         if (cancelled) return;
         qrRef.current = null;
@@ -526,8 +547,7 @@ export default function WorkerDashboard() {
                     )}
                   >
                     {has && art ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={art} alt="" className="h-full w-full object-cover" />
+                      <Image src={art} alt="" fill sizes="48px" className="object-cover" />
                     ) : has ? (
                       <span className="block h-full w-full bg-hazard" />
                     ) : null}

@@ -70,6 +70,22 @@ export default function AdminGHSScanner() {
         return;
       }
 
+      // The user context + zone list don't depend on the hazard lookup:
+      // start them now so they run in parallel with it.
+      const contextPromise = resolveCurrentUserContext();
+      const zonesPromise = contextPromise.then(async (context) => {
+        if (!context.orgId) return;
+        try {
+          const zonesRes = await apiFetch(`/zones/org/${context.orgId}`);
+          if (zonesRes.ok) setZones(await zonesRes.json());
+          else console.warn("Failed to load zones:", zonesRes.status);
+        } catch (error) {
+          console.error("Error loading zones:", error);
+        }
+      });
+      // Awaited below; this only stops an early failure being reported as unhandled.
+      zonesPromise.catch(() => {});
+
       // Get hazard info from backend
       const res = await apiFetch("/pubchem/lookup", {
         method: "POST",
@@ -97,21 +113,8 @@ export default function AdminGHSScanner() {
         setSelectedPPE(ppeRecommendations);
       }
 
-      // Load existing zones for reference
-      const context = await resolveCurrentUserContext();
-      if (context.orgId) {
-        try {
-          const zonesRes = await apiFetch(`/zones/org/${context.orgId}`);
-          if (zonesRes.ok) {
-            const zonesData = await zonesRes.json();
-            setZones(zonesData);
-          } else {
-            console.warn("Failed to load zones:", zonesRes.status);
-          }
-        } catch (error) {
-          console.error("Error loading zones:", error);
-        }
-      }
+      // Existing zones for reference (requested above, in parallel)
+      const [context] = await Promise.all([contextPromise, zonesPromise]);
 
       // Log workplace scan (only if we have user context)
       if (context.user?.id) {

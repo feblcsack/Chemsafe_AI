@@ -36,3 +36,7 @@ backend/.env
 # Logs
 # =========================
 *.log
+
+# OpenVINO compiled-model cache
+backend/openvino_assets/.cache/
+

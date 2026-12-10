@@ -15,8 +15,10 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.pop("SUPABASE_URL", None)
-os.environ.pop("SUPABASE_SERVICE_KEY", None)
+# Set to empty rather than removed: main.py fills missing keys from
+# backend/.env, which would point the tests at the real database.
+os.environ["SUPABASE_URL"] = ""
+os.environ["SUPABASE_SERVICE_KEY"] = ""
 
 import main  # noqa: E402
 from auth import AuthedUser, require_admin, require_user  # noqa: E402
@@ -145,3 +147,132 @@ def test_detect_frame_rejects_bad_input(as_admin):
         data={"station_id": "s1"},
     )
     assert not_image.status_code == 422
+
+
+# ── Performance pipeline ────────────────────────────────────────────────────
+
+def test_cv2_preprocess_matches_original_pil_path():
+    """The OpenCV letterbox must feed the model the same tensor as the old
+    PIL implementation (geometry identical; resampling may differ slightly)."""
+    from ppe_postprocess import preprocess
+
+    rng = np.random.default_rng(1)
+    buf = io.BytesIO()
+    Image.fromarray(rng.integers(0, 255, (480, 853, 3), dtype=np.uint8)).save(buf, "JPEG")
+    jpeg = buf.getvalue()
+
+    img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    scale = min(640 / 853, 640 / 480)
+    nw, nh = int(853 * scale), int(480 * scale)
+    canvas = Image.new("RGB", (640, 640), (114, 114, 114))
+    pad_x, pad_y = (640 - nw) // 2, (640 - nh) // 2
+    canvas.paste(img.resize((nw, nh)), (pad_x, pad_y))
+    ref = (np.asarray(canvas).astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
+
+    arr, s, px, py = preprocess(jpeg)
+    assert arr.shape == (1, 3, 640, 640) and arr.dtype == np.float32
+    assert (s, px, py) == (scale, pad_x, pad_y)
+    assert np.abs(arr - ref).mean() < 0.02  # same picture, same channel order
+
+
+def test_preprocess_rejects_garbage():
+    from ppe_postprocess import preprocess
+
+    with pytest.raises(ValueError):
+        preprocess(b"not an image")
+
+
+def test_violation_debouncer_needs_majority_and_reports_transitions():
+    from ppe_postprocess import ViolationDebouncer
+
+    d = ViolationDebouncer(window=3, min_hits=2)
+    assert d.update([]) == (True, [], True)               # first status is a change
+    assert d.update(["no_helmet"]) == (True, [], False)   # one blip is ignored
+    assert d.update(["no_helmet"]) == (False, ["no_helmet"], True)
+    assert d.update(["no_helmet"])[2] is False            # steady state: no new row
+    d.update([])
+    assert d.update([]) == (True, [], True)
+
+
+def test_engine_selection(monkeypatch):
+    import ppe_engine
+
+    monkeypatch.setenv("PPE_ENGINE", "onnx")
+    monkeypatch.delenv("PPE_ONNX_MODEL", raising=False)
+    backend = ppe_engine._build_backend()
+    assert backend.name == "onnxruntime" and backend.model_path == ppe_engine.ONNX_FP32_PATH
+
+    monkeypatch.setenv("PPE_ONNX_MODEL", "quant")
+    assert ppe_engine._build_backend().model_path == ppe_engine.ONNX_QUANT_PATH
+
+    monkeypatch.setenv("PPE_ENGINE", "auto")
+    assert ppe_engine._build_backend().name in ("openvino", "onnxruntime")
+
+
+def test_detect_returns_frame_size_for_ndarray_and_bytes():
+    from ppe_engine import ppe_engine
+
+    by_array = ppe_engine.detect(np.full((240, 320, 3), 127, np.uint8))
+    by_bytes = ppe_engine.detect(_jpeg(320, 240))
+    for r in (by_array, by_bytes):
+        assert (r["frame_w"], r["frame_h"]) == (320, 240)
+
+
+def test_detect_frame_logs_only_on_transition(as_admin, monkeypatch):
+    station = {"id": "s9", "zone_id": "z1", "org_id": "org-1", "required_ppe": []}
+    monkeypatch.setattr(camera_monitor, "supabase", object())
+    monkeypatch.setattr(camera_monitor, "_station_with_org", lambda _id: station)
+    logged = []
+    monkeypatch.setattr(camera_monitor, "_log_ppe_events", lambda *a: logged.append(a))
+    camera_monitor._frame_debouncers.pop("s9", None)
+
+    for _ in range(4):
+        r = client.post(
+            "/camera/detect-frame",
+            files={"image": ("f.jpg", _jpeg(), "image/jpeg")},
+            data={"station_id": "s9"},
+        )
+        assert r.status_code == 200, r.text
+    assert len(logged) == 1  # the first status only, not one row per frame
+
+
+def test_station_ws_requires_token():
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/camera/station/s1/ws") as ws:
+            ws.receive_json()
+    assert exc.value.code == 1008
+
+
+def test_station_ws_rejects_other_org(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    async def fake_user(_token):
+        return AuthedUser(id="u1", email=None, role="admin", org_id="org-1")
+
+    monkeypatch.setattr(camera_monitor, "user_from_token", fake_user)
+    monkeypatch.setattr(camera_monitor, "supabase", object())
+    monkeypatch.setattr(camera_monitor, "_station_with_org", lambda _id: {"org_id": "org-2"})
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/camera/station/s1/ws?token=t") as ws:
+            ws.receive_json()
+    assert exc.value.code == 1008
+
+
+def test_station_ws_streams_results(monkeypatch):
+    async def fake_user(_token):
+        return AuthedUser(id="u1", email=None, role="admin", org_id="org-1")
+
+    monkeypatch.setattr(camera_monitor, "user_from_token", fake_user)
+    with client.websocket_connect("/camera/station/s1/ws?token=t") as ws:
+        ws.send_bytes(_jpeg())
+        body = ws.receive_json()
+        assert {"compliant", "detections", "inference_ms", "frame_w", "frame_h"} <= set(body)
+        ws.send_bytes(b"garbage")
+        assert ws.receive_json() == {"error": "undecodable_frame"}
+
+
+def test_sse_requires_token():
+    r = client.get("/camera/station/s1/events")
+    assert r.status_code in (401, 503)

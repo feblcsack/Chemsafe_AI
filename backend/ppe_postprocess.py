@@ -8,8 +8,10 @@ NMS in one file during a bugfix, forgets the other exists). Keep model
 loading/session/compiled-model specific code in the two engine files; keep
 everything else here.
 """
+from collections import deque
+
+import cv2
 import numpy as np
-from PIL import Image
 
 INPUT_SIZE = 640
 
@@ -31,25 +33,44 @@ PPE_MAPPING = {
     "vest": "Vest",
 }
 
+_PAD_VALUE = (114, 114, 114)
 
-def letterbox(img: Image.Image, size: int = INPUT_SIZE):
-    w, h = img.size
+
+def decode(frame) -> np.ndarray:
+    """JPEG/PNG bytes -> BGR uint8 array. An ndarray (an IP-camera frame that
+    never went through JPEG) is passed through untouched. Raises ValueError
+    on undecodable input so callers can reject the frame."""
+    if isinstance(frame, np.ndarray):
+        return frame
+    img = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("Undecodable frame")
+    return img
+
+
+def letterbox_blob(img: np.ndarray, size: int = INPUT_SIZE):
+    """BGR image -> (NCHW float32 RGB blob in [0,1], scale, pad_x, pad_y).
+
+    Same geometry as the original PIL letterbox (int() sizes, centred grey
+    padding), but done in OpenCV: resize, pad and the HWC->NCHW float
+    conversion all run in C++ instead of PIL + numpy temporaries."""
+    h, w = img.shape[:2]
     scale = min(size / w, size / h)
     nw, nh = int(w * scale), int(h * scale)
-    resized = img.resize((nw, nh))
-    canvas = Image.new("RGB", (size, size), (114, 114, 114))
+    if (nw, nh) != (w, h):
+        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
     pad_x, pad_y = (size - nw) // 2, (size - nh) // 2
-    canvas.paste(resized, (pad_x, pad_y))
-    return canvas, scale, pad_x, pad_y
+    img = cv2.copyMakeBorder(
+        img, pad_y, size - nh - pad_y, pad_x, size - nw - pad_x,
+        cv2.BORDER_CONSTANT, value=_PAD_VALUE,
+    )
+    blob = cv2.dnn.blobFromImage(img, scalefactor=1 / 255.0, swapRB=True)
+    return blob, scale, pad_x, pad_y
 
 
-def preprocess(image_bytes: bytes, size: int = INPUT_SIZE):
-    """Bytes -> (NCHW float32 array ready for the model, scale, pad_x, pad_y)."""
-    img = Image.open(__import__("io").BytesIO(image_bytes)).convert("RGB")
-    letterboxed, scale, pad_x, pad_y = letterbox(img, size)
-    arr = np.asarray(letterboxed).astype(np.float32) / 255.0
-    arr = arr.transpose(2, 0, 1)[np.newaxis, ...]
-    return arr, scale, pad_x, pad_y
+def preprocess(frame, size: int = INPUT_SIZE):
+    """Bytes or BGR ndarray -> (NCHW float32 array ready for the model, scale, pad_x, pad_y)."""
+    return letterbox_blob(decode(frame), size)
 
 
 def nms(boxes, scores, class_ids, iou_threshold: float = 0.45):
@@ -78,7 +99,8 @@ def nms(boxes, scores, class_ids, iou_threshold: float = 0.45):
 
 
 def postprocess(raw_output: np.ndarray, scale: float, pad_x: int, pad_y: int,
-                 confidence: float, required_ppe: list[str] | None, elapsed_ms: float) -> dict:
+                 confidence: float, required_ppe: list[str] | None, elapsed_ms: float,
+                 frame_size: tuple[int, int] | None = None) -> dict:
     """
     raw_output: the model's raw output array, shape [1, 4+num_classes, anchors]
     (this is result[0] straight from either ort session.run(...)[0] or an
@@ -90,6 +112,10 @@ def postprocess(raw_output: np.ndarray, scale: float, pad_x: int, pad_y: int,
     cls_ids = np.argmax(cls_scores, axis=1)
     confidences = np.max(cls_scores, axis=1)
 
+    # Boxes come back in the coordinate space of the frame that was analysed;
+    # clients need that size to place them on a video of a different size.
+    size_fields = {"frame_w": frame_size[0], "frame_h": frame_size[1]} if frame_size else {}
+
     mask = confidences >= confidence
     if not mask.any():
         return {
@@ -97,6 +123,7 @@ def postprocess(raw_output: np.ndarray, scale: float, pad_x: int, pad_y: int,
             "violations": [],
             "compliant": True,
             "inference_ms": round(elapsed_ms, 1),
+            **size_fields,
         }
 
     filtered_boxes = preds[mask, :4]
@@ -159,4 +186,33 @@ def postprocess(raw_output: np.ndarray, scale: float, pad_x: int, pad_y: int,
         "violations": violations,
         "compliant": len(violations) == 0,
         "inference_ms": round(elapsed_ms, 1),
+        **size_fields,
     }
+
+
+class ViolationDebouncer:
+    """Only trust a violation once it shows up in a majority of the last few
+    detection cycles, so one frame where the model briefly misses "Gloves"
+    (motion blur, hand out of frame) doesn't flip the status - and doesn't
+    write a ppe_events row.
+
+    update() returns the debounced (compliant, violations) and whether the
+    compliant/violation status changed since the previous call, which is the
+    only moment a ppe_events row should be written."""
+
+    def __init__(self, window: int = 3, min_hits: int = 2):
+        self._recent: deque[frozenset] = deque(maxlen=window)
+        self._min_hits = min_hits
+        self.compliant: bool | None = None
+
+    def update(self, raw_violations) -> tuple[bool, list[str], bool]:
+        self._recent.append(frozenset(raw_violations))
+        votes: dict[str, int] = {}
+        for vset in self._recent:
+            for v in vset:
+                votes[v] = votes.get(v, 0) + 1
+        violations = sorted(v for v, hits in votes.items() if hits >= self._min_hits)
+        compliant = not violations
+        changed = compliant != self.compliant
+        self.compliant = compliant
+        return compliant, violations, changed

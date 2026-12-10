@@ -134,7 +134,7 @@ tail -f backend.log | grep "PPE="
 #### Solution A: Check interval env var
 ```bash
 # In backend/.env
-COMPLIANCE_CHECK_INTERVAL_S=1.2  # Should be 1.2, not 5.0
+COMPLIANCE_CHECK_INTERVAL_S=0.2  # default; larger values slow detection down
 ```
 
 #### Solution B: Restart backend
@@ -147,9 +147,9 @@ python main.py
 
 #### Solution C: Verify code changes applied
 ```python
-# In camera_monitor.py, check line ~38:
-COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "1.2"))
-# Should default to "1.2", not "5.0"
+# In routers/camera_monitor.py:
+COMPLIANCE_CHECK_INTERVAL_S = float(os.getenv("COMPLIANCE_CHECK_INTERVAL_S", "0.2"))
+# GET /health should also report "ppe_engine": "openvino" once the model is loaded
 ```
 
 ---

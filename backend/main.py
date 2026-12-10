@@ -13,6 +13,7 @@ NOTE: GHS pictogram detection and OCR run client-side in the browser
 product images for that flow. PPE detection is the one exception:
 it runs here, server-side, over a WebSocket video stream.
 """
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import logging
@@ -59,6 +60,7 @@ def _restore_proxy_env(saved: dict[str, str]) -> None:
 _proxy_env = _suspend_proxy_env()
 
 from routers import pubchem, zones, scans, analytics, openvino_infer, ppe_stream, camera_monitor, alerts
+import ppe_engine
 
 _restore_proxy_env(_proxy_env)
 
@@ -73,7 +75,11 @@ async def lifespan(_app: FastAPI):
         os.getenv("RAILWAY_ENVIRONMENT", "local"),
         os.getenv("FRONTEND_URL", "http://localhost:3000"),
     )
+    # Load the PPE model and run one dummy frame in the background, so the
+    # first real frame doesn't pay for it and /health answers immediately.
+    warmup = asyncio.create_task(ppe_engine.warmup_async())
     yield
+    warmup.cancel()
     # Release IP-camera handles and cancel monitor tasks on shutdown/redeploy.
     await camera_monitor.stop_all_monitors()
 
@@ -132,5 +138,6 @@ def health():
     return {
         "status": "ok",
         "service": "chemsafe-backend",
-        "version": "0.3.0"
+        "version": "0.3.0",
+        "ppe_engine": ppe_engine.ppe_engine.name,  # null until the model has loaded
     }

@@ -16,7 +16,6 @@ export default function GHSScanner({ onResult }: Props) {
   const previewInFlightRef = useRef(false);
   const captureInProgressRef = useRef(false);
   const successTimeoutRef = useRef<number | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
 
   const [ready, setReady] = useState(false);
   const [modelProgress, setModelProgress] = useState<number | null>(0); // 0-100, null once loaded
@@ -108,6 +107,7 @@ export default function GHSScanner({ onResult }: Props) {
           cancelled ||
           previewInFlightRef.current ||
           captureInProgressRef.current ||
+          document.hidden || // no full-model inference for a tab nobody sees
           !videoRef.current
         ) {
           schedulePreview(previewIntervalMs);
@@ -140,77 +140,33 @@ export default function GHSScanner({ onResult }: Props) {
     };
   }, [ready]);
 
-  // ===== SMOOTH RENDER LOOP =====
-  // Interpolate from current displayDetections to new liveDetections
+  // ===== BOX SMOOTHING =====
+  // Boxes are updated once per preview result (every 700-1400 ms) and glide
+  // to their new position with a CSS transition. This replaces a
+  // requestAnimationFrame loop that called setState ~60 times a second
+  // (re-rendering the whole scanner forever) and restarted on every result,
+  // which also reset its own grace-period counter.
+  const GRACE_PREVIEWS = 2; // keep a lost box for this many preview results
+  const missedRef = useRef(new Map<string, number>());
   useEffect(() => {
-    if (!ready) return;
-
-    const smoothingFactor = 0.3; // Higher = faster convergence, lower = smoother
-    const gracePeriodFrames = 8; // Keep box visible for N frames after detection lost
-    const detectionPersistence = new Map<string, number>(); // Track how long since last seen
-
-    const renderLoop = () => {
-      if (!ready) return;
-
-      // Smooth transition: exponential moving average of box positions
-      setDisplayDetections(prev => {
-        const newDisplay: Detection[] = [];
-        const seenKeys = new Set<string>();
-
-        // Update existing detections or add new ones
-        liveDetections.forEach(live => {
-          const key = live.class;
-          seenKeys.add(key);
-          detectionPersistence.set(key, 0); // Reset persistence counter
-
-          const existing = prev.find(p => p.class === key);
-          if (existing) {
-            // Interpolate box position
-            const smoothedBox: [number, number, number, number] = [
-              existing.box[0] * (1 - smoothingFactor) + live.box[0] * smoothingFactor,
-              existing.box[1] * (1 - smoothingFactor) + live.box[1] * smoothingFactor,
-              existing.box[2] * (1 - smoothingFactor) + live.box[2] * smoothingFactor,
-              existing.box[3] * (1 - smoothingFactor) + live.box[3] * smoothingFactor,
-            ];
-            newDisplay.push({
-              ...live,
-              box: smoothedBox,
-              confidence: existing.confidence * 0.7 + live.confidence * 0.3,
-            });
-          } else {
-            // New detection, add directly
-            newDisplay.push(live);
-          }
-        });
-
-        // Keep detections that were recently seen (grace period)
-        prev.forEach(p => {
-          if (!seenKeys.has(p.class)) {
-            const frames = detectionPersistence.get(p.class) || 0;
-            if (frames < gracePeriodFrames) {
-              detectionPersistence.set(p.class, frames + 1);
-              newDisplay.push(p); // Keep showing it
-            } else {
-              detectionPersistence.delete(p.class); // Remove after grace period
-            }
-          }
-        });
-
-        return newDisplay;
-      });
-
-      animationFrameRef.current = requestAnimationFrame(renderLoop);
-    };
-
-    animationFrameRef.current = requestAnimationFrame(renderLoop);
-
-    return () => {
-      if (animationFrameRef.current !== null) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
+    const missed = missedRef.current;
+    setDisplayDetections((prev) => {
+      const seen = new Set(liveDetections.map((d) => d.class));
+      const next: Detection[] = [...liveDetections];
+      for (const cls of seen) missed.delete(cls);
+      for (const p of prev) {
+        if (seen.has(p.class)) continue;
+        const n = (missed.get(p.class) ?? 0) + 1;
+        if (n <= GRACE_PREVIEWS) {
+          missed.set(p.class, n);
+          next.push(p);
+        } else {
+          missed.delete(p.class);
+        }
       }
-    };
-  }, [ready, liveDetections]);
+      return next.length === 0 && prev.length === 0 ? prev : next;
+    });
+  }, [liveDetections]);
 
   const handleCapture = async () => {
     if (!videoRef.current) {
@@ -301,8 +257,8 @@ export default function GHSScanner({ onResult }: Props) {
 
         {displayDetections.map((d, i) => (
           <div
-            key={`${d.class}-${i}`}
-            className="absolute border-2 border-danger rounded-xl bg-danger/10"
+            key={`${d.class}-${displayDetections.slice(0, i).filter((x) => x.class === d.class).length}`}
+            className="absolute border-2 border-danger rounded-xl bg-danger/10 transition-[left,top,width,height] duration-300 ease-out motion-reduce:transition-none"
             style={{
               left: `${(d.box[0] / videoSize.width) * 100}%`,
               top: `${(d.box[1] / videoSize.height) * 100}%`,
