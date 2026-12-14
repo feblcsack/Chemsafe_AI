@@ -8,6 +8,7 @@ Run these in the Supabase SQL editor, in this order, for a new project:
 4. `ADD_CUSTOM_HAZMON_IMAGES.sql`: custom card artwork column and storage policies.
 5. `ADD_CAMERA_COLUMNS.sql`: camera type / device columns on monitoring_stations.
 6. `RLS_ROLLBACK_AND_FIX.sql`: the current admin-reads-workers RLS policies. It replaces `archive/RLS_FIX.sql`, whose policies caused 500 errors.
+7. `GRANTS_AND_REALTIME.sql`: table grants for the API roles (new Supabase projects have none by default, so nothing works without it), RLS back on with permissive policies for logged-in users, and the realtime tables.
 
 Every script uses `IF NOT EXISTS` / `DROP POLICY IF EXISTS` where it can, but read each one before running it against a database that already has data.
 

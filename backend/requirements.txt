@@ -10,9 +10,8 @@ onnxruntime==1.19.2
 websockets==13.1
 opencv-python-headless==4.10.0.84
 # OpenVINO accelerated inference path (GHS single-image endpoint + PPE engine).
-# nncf is only needed offline, to run openvino_assets/convert_ppe_int8.py once —
-# it is NOT imported at runtime by the backend, so it's safe to skip it in the
-# Railway deploy if you want a smaller image; keep openvino itself, though,
-# since ppe_engine_openvino.py imports it whenever PPE_ENGINE=openvino.
+# ppe_engine_openvino.py imports it whenever PPE_ENGINE=openvino (or auto).
 openvino==2024.4.0
-nncf==2.13.0
+# nncf is only needed offline to run openvino_assets/convert_ppe_int8.py:
+#   pip install nncf==2.13.0
+# It is left out here so the deployed image stays small.

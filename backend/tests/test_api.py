@@ -276,3 +276,87 @@ def test_station_ws_streams_results(monkeypatch):
 def test_sse_requires_token():
     r = client.get("/camera/station/s1/events")
     assert r.status_code in (401, 503)
+
+
+# ── Camera bridge (private-network cameras behind a cloud backend) ──────────
+
+@pytest.mark.parametrize(
+    "url,private",
+    [
+        ("rtsp://admin:pw@192.168.1.64:554/Streaming/Channels/101", True),
+        ("http://10.0.0.5/video.mjpg", True),
+        ("http://172.20.1.9:8080/video", True),
+        ("http://ipcam.local/stream", True),
+        ("http://localhost:8080/video", True),
+        ("http://camera/stream", True),
+        ("https://abc.ngrok-free.app/video", False),
+        ("rtsp://8.8.8.8/live", False),
+        ("not a url", False),
+    ],
+)
+def test_private_camera_detection(url, private):
+    assert camera_monitor.is_private_camera_url(url) is private
+
+
+def test_needs_bridge_modes(monkeypatch):
+    lan = "rtsp://192.168.1.64/live"
+    monkeypatch.setattr(camera_monitor, "CAMERA_RELAY_MODE", "auto")
+    monkeypatch.setattr(camera_monitor, "_IN_CLOUD", False)
+    assert camera_monitor.needs_bridge(lan) is False          # local dev reads it directly
+    monkeypatch.setattr(camera_monitor, "_IN_CLOUD", True)
+    assert camera_monitor.needs_bridge(lan) is True           # Railway cannot reach the LAN
+    assert camera_monitor.needs_bridge("https://cam.example.com/v") is False
+    monkeypatch.setattr(camera_monitor, "CAMERA_RELAY_MODE", "never")
+    assert camera_monitor.needs_bridge(lan) is False
+
+
+def test_bridge_endpoints_require_key(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setattr(camera_monitor, "CAMERA_BRIDGE_KEY", "secret")
+    assert client.get("/camera/bridge/stations").status_code == 401
+    assert client.get("/camera/bridge/stations", headers={"X-Bridge-Key": "wrong"}).status_code == 401
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/camera/bridge/s1/ws", headers={"X-Bridge-Key": "wrong"}) as ws:
+            ws.receive_json()
+    assert exc.value.code == 1008
+
+    monkeypatch.setattr(camera_monitor, "CAMERA_BRIDGE_KEY", "")  # unset = bridge disabled
+    assert client.get("/camera/bridge/stations", headers={"X-Bridge-Key": ""}).status_code == 401
+
+
+def test_bridge_frames_drive_the_monitor(monkeypatch, as_admin):
+    """A LAN camera in the cloud: the monitor waits for the bridge, then runs
+    detection on pushed frames and reports them like a direct camera."""
+    import time as _time
+
+    monkeypatch.setattr(camera_monitor, "CAMERA_BRIDGE_KEY", "secret")
+    monkeypatch.setattr(camera_monitor, "CAMERA_RELAY_MODE", "always")
+    camera_monitor._bridges.pop("lan1", None)
+    station = {"id": "lan1", "camera_url": "rtsp://192.168.1.64/live", "zone_id": "z1"}
+
+    async def start():
+        camera_monitor._start_monitor(station, "org-1")
+
+    with TestClient(main.app) as c:
+        c.portal.call(start)
+        try:
+            status = c.get("/camera/monitoring-status").json()["monitors"]["lan1"]
+            assert status["source"] == "waiting_for_bridge" and status["camera_connected"] is False
+
+            with c.websocket_connect("/camera/bridge/lan1/ws", headers={"X-Bridge-Key": "secret"}) as ws:
+                deadline = _time.monotonic() + 30
+                while True:
+                    ws.send_bytes(_jpeg())
+                    assert ws.receive_json() == {"active": True}
+                    status = c.get("/camera/monitoring-status").json()["monitors"]["lan1"]
+                    if status["last_detection"] or _time.monotonic() > deadline:
+                        break
+                    _time.sleep(0.1)
+                assert status["source"] == "bridge" and status["camera_connected"] is True
+                assert status["last_detection"]["frame_w"] == 320
+                r = c.get("/camera/station/lan1/latest")
+                assert r.status_code == 200
+        finally:
+            c.portal.call(camera_monitor.stop_all_monitors)
+            camera_monitor._bridges.pop("lan1", None)

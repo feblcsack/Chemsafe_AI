@@ -1,0 +1,12 @@
+# Vercel builds only frontend/ (project Root Directory)
+backend/
+camera-bridge/
+database/
+docs/
+design/
+.claude/
+.kiro/
+.brud/
+node_modules/
+frontend/node_modules/
+frontend/.next/

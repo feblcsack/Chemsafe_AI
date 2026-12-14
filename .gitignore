@@ -40,3 +40,9 @@ backend/.env
 # OpenVINO compiled-model cache
 backend/openvino_assets/.cache/
 
+
+# Camera bridge secret
+camera-bridge/.env
+camera-bridge/.venv/
+
+.vercel

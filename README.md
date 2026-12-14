@@ -78,7 +78,9 @@ The frontend calls the backend through `src/lib/api.ts`, which attaches the sess
 
 ## Deployment
 
-Frontend on Vercel (project root `frontend/`), backend on Railway (`Procfile` / `railway.json`). Set the environment variables above in each service. Details: [docs/deployment/vercel-railway.md](docs/deployment/vercel-railway.md).
+Frontend on Vercel (project root `frontend/`), backend on Railway (root `backend/`, built from `backend/Dockerfile`, configured by `backend/railway.json`). Set the environment variables above in each service. Details: [docs/deployment/vercel-railway.md](docs/deployment/vercel-railway.md).
+
+IP cameras on a local network are relayed to the cloud backend by the [camera bridge](camera-bridge/README.md), which runs on any computer in the camera's network.
 
 ## Documentation
 

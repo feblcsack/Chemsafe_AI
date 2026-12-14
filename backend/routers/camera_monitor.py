@@ -18,8 +18,18 @@ Before, reading and inference shared one loop: while the model ran
 
 Browser device cameras stream frames over a WebSocket (/station/{id}/ws)
 instead of one HTTP POST per frame; /detect-frame stays as a fallback.
+
+Cameras on a private network (192.168.x.x, 10.x, *.local, ...) cannot be
+reached from a cloud deployment. For those, a camera bridge
+(camera-bridge/camera_bridge.py) runs on a machine inside the camera's
+network, reads the camera there and pushes JPEG frames to
+/bridge/{id}/ws. The pushed frames take the place of the reader thread, so
+detection, MJPEG, SSE and monitoring-status work exactly as for a camera
+the backend reads itself.
 """
 import asyncio
+import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -27,10 +37,11 @@ import threading
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 import cv2
 import numpy as np
-from fastapi import (APIRouter, Depends, File, Form,
+from fastapi import (APIRouter, Depends, File, Form, Header,
                      HTTPException, Query, UploadFile, WebSocket)
 from fastapi.responses import StreamingResponse
 
@@ -70,6 +81,82 @@ _frame_debouncers: Dict[str, ViolationDebouncer] = {}
 
 # Fire-and-forget DB writes: keep a reference so they aren't garbage-collected.
 _background: set[asyncio.Task] = set()
+
+
+# ── Camera bridge config ─────────────────────────────────────────────────────
+# Shared secret the bridge sends as X-Bridge-Key. Empty = bridge disabled.
+CAMERA_BRIDGE_KEY = os.getenv("CAMERA_BRIDGE_KEY", "")
+# Optional: restrict the bridge key to one organization's stations.
+CAMERA_BRIDGE_ORG_ID = os.getenv("CAMERA_BRIDGE_ORG_ID", "")
+# auto   = in the cloud (Railway), private-network cameras wait for a bridge;
+#          locally the backend reads them directly
+# always = every IP camera waits for a bridge
+# never  = the backend always reads cameras itself
+CAMERA_RELAY_MODE = os.getenv("CAMERA_RELAY_MODE", "auto").lower()
+_IN_CLOUD = bool(os.getenv("RAILWAY_ENVIRONMENT"))
+
+# station_id -> frames pushed by a bridge. Lives as long as the backend, so
+# a bridge may connect before or after monitoring starts.
+_bridges: Dict[str, "BridgeFrameSource"] = {}
+
+
+def is_private_camera_url(url: str) -> bool:
+    """True when the camera's host is only reachable inside a local network."""
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith((".local", ".lan", ".home", ".internal")) or "." not in host:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # a public DNS name
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def needs_bridge(url: str) -> bool:
+    if CAMERA_RELAY_MODE == "always":
+        return True
+    if CAMERA_RELAY_MODE == "never":
+        return False
+    return _IN_CLOUD and is_private_camera_url(url)
+
+
+class BridgeFrameSource:
+    """Newest JPEG pushed by a camera bridge. Offers the same latest()/jpeg()/
+    connected interface as CameraStreamReader, so the monitor loop and the
+    MJPEG proxy use it unchanged. latest() returns JPEG bytes, which the PPE
+    engine decodes like any uploaded frame."""
+
+    STALE_AFTER_S = 5.0
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jpeg: Optional[bytes] = None
+        self._seq = 0
+        self._received_at = 0.0
+        self.clients = 0
+
+    def push(self, data: bytes) -> None:
+        with self._lock:
+            self._jpeg = data
+            self._seq += 1
+            self._received_at = time.monotonic()
+
+    @property
+    def connected(self) -> bool:
+        return self._jpeg is not None and time.monotonic() - self._received_at < self.STALE_AFTER_S
+
+    def latest(self) -> tuple[int, Optional[bytes]]:
+        with self._lock:
+            return self._seq, self._jpeg
+
+    def jpeg(self, quality: int) -> tuple[int, Optional[bytes]]:
+        # The bridge already sends a downscaled JPEG: pass it through.
+        return self.latest()
 
 
 def _new_debouncer() -> ViolationDebouncer:
@@ -278,11 +365,17 @@ async def monitor_camera_station(station_id: str, info: dict):
     camera_url, zone_id = info["camera_url"], info["zone_id"]
     logger.info("Starting camera monitor for station %s", station_id)
 
-    reader = CameraStreamReader(camera_url)
-    info["reader"] = reader
-    reader.start()
+    # A private-network camera in the cloud can only arrive through a bridge;
+    # opening it from here would just time out forever.
+    local_reader: Optional[CameraStreamReader] = None
+    info["needs_bridge"] = needs_bridge(camera_url)
+    if not info["needs_bridge"]:
+        local_reader = CameraStreamReader(camera_url)
+        local_reader.start()
+    info["reader"] = local_reader
     debouncer = _new_debouncer()
     last_seq = 0
+    last_source = None
 
     zone_required_ppe: list[str] = []
     if supabase:
@@ -293,6 +386,15 @@ async def monitor_camera_station(station_id: str, info: dict):
 
     try:
         while _active_monitors.get(station_id) is info:
+            # A live bridge wins; otherwise the backend's own reader.
+            bridge = _bridges.get(station_id)
+            reader = bridge if bridge and (bridge.connected or local_reader is None) else local_reader
+            info["reader"] = reader
+            if reader is None:
+                await asyncio.sleep(0.25)  # waiting for a bridge to connect
+                continue
+            if reader is not last_source:
+                last_source, last_seq = reader, 0
             seq, frame = reader.latest()
             if frame is None or seq == last_seq:
                 await asyncio.sleep(0.03)  # no new frame yet
@@ -326,7 +428,8 @@ async def monitor_camera_station(station_id: str, info: dict):
     except Exception as e:
         logger.error("Error in camera monitor %s: %s", station_id, e)
     finally:
-        await asyncio.to_thread(reader.stop)
+        if local_reader is not None:
+            await asyncio.to_thread(local_reader.stop)
         if _active_monitors.get(station_id) is info:
             del _active_monitors[station_id]
         _wake_listeners(info)
@@ -451,12 +554,105 @@ async def get_monitoring_status(admin: AuthedUser = Depends(require_admin)):
             "started_at": info["started_at"],
             "is_running": bool(info.get("task") and not info["task"].done()),
             "camera_connected": bool(info.get("reader") and info["reader"].connected),
+            "source": _source_label(station_id, info),
             "last_detection": info.get("last_detection"),
         }
         for station_id, info in _active_monitors.items()
         if info.get("org_id") == admin.org_id
     }
     return {"active_monitors": len(monitors), "monitors": monitors}
+
+
+def _source_label(station_id: str, info: dict) -> str:
+    reader = info.get("reader")
+    if isinstance(reader, BridgeFrameSource):
+        return "bridge"
+    if reader is None and info.get("needs_bridge"):
+        return "waiting_for_bridge"
+    return "direct"
+
+
+# ── Camera bridge ────────────────────────────────────────────────────────────
+
+def _bridge_key_ok(key: Optional[str]) -> bool:
+    return bool(CAMERA_BRIDGE_KEY) and hmac.compare_digest(
+        (key or "").encode(), CAMERA_BRIDGE_KEY.encode()
+    )
+
+
+def _bridge_station_rows() -> list[dict]:
+    q = (
+        supabase.table("monitoring_stations")
+        .select("id, station_name, camera_url, camera_type, status, zones!inner(org_id)")
+        .eq("status", "active")
+        .not_.is_("camera_url", "null")
+    )
+    if CAMERA_BRIDGE_ORG_ID:
+        q = q.eq("zones.org_id", CAMERA_BRIDGE_ORG_ID)
+    return q.execute().data or []
+
+
+@router.get("/bridge/stations")
+async def bridge_stations(x_bridge_key: Optional[str] = Header(default=None)):
+    """Active IP-camera stations, for a camera bridge to decide what to relay.
+    Authenticated by the shared CAMERA_BRIDGE_KEY, not a user session, since
+    a bridge runs unattended for days and a Supabase token expires hourly."""
+    if not _bridge_key_ok(x_bridge_key):
+        raise HTTPException(status_code=401, detail="Invalid bridge key")
+    require_db()
+    rows = await asyncio.to_thread(_bridge_station_rows)
+    return {
+        "stations": [
+            {
+                "id": r["id"],
+                "station_name": r.get("station_name"),
+                "camera_url": r["camera_url"],
+                "private": is_private_camera_url(r["camera_url"]),
+            }
+            for r in rows
+            if r.get("camera_url") and r.get("camera_type") != "device"
+        ]
+    }
+
+
+@router.websocket("/bridge/{station_id}/ws")
+async def bridge_push(websocket: WebSocket, station_id: str):
+    """A camera bridge pushes JPEG frames (binary messages) for one station.
+    After each frame the server answers {"active": bool}: whether that
+    station is being monitored right now, so the bridge sends at full rate
+    only when someone needs the frames and idles otherwise."""
+    key = websocket.headers.get("x-bridge-key") or websocket.query_params.get("key")
+    if not _bridge_key_ok(key):
+        await websocket.close(code=1008)
+        return
+    if supabase:
+        try:
+            station = await asyncio.to_thread(_station_with_org, station_id)
+        except Exception as e:
+            logger.warning("Bridge: failed to fetch station %s: %s", station_id, e)
+            station = None
+        if not station or (CAMERA_BRIDGE_ORG_ID and station.get("org_id") != CAMERA_BRIDGE_ORG_ID):
+            await websocket.close(code=1008)
+            return
+
+    await websocket.accept()
+    source = _bridges.setdefault(station_id, BridgeFrameSource())
+    source.clients += 1
+    logger.info("Camera bridge connected for station %s", station_id)
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+            data = msg.get("bytes")
+            if data and len(data) <= MAX_FRAME_BYTES:
+                source.push(data)
+            await websocket.send_json({"active": station_id in _active_monitors})
+    except Exception:
+        pass  # bridge went away
+    finally:
+        source.clients -= 1
+        logger.info("Camera bridge disconnected for station %s", station_id)
 
 
 @router.post("/detect-frame")
